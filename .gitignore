@@ -51,3 +51,12 @@ platform/libretro/libs/
 platform/libretro/obj/
 .DS_Store
 
+
+# PSP build outputs
+platform/psp/**/*.o
+platform/psp/**/*.d
+*.d
+platform/psp/.chk/
+platform/psp/EBOOT.PBP
+platform/psp/PARAM.SFO
+platform/psp/fake08_strip.elf

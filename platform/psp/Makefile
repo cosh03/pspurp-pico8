@@ -1,0 +1,44 @@
+# FAKE-08 for the PSP (pspdev toolchain: export PSPDEV, PATH=$PSPDEV/bin:$PATH; then make -C platform/psp)
+TARGET = fake08
+APP_VERSION ?= v0.0.2.20p1
+ROOT = ../..
+
+CORE_SRC = $(filter-out $(ROOT)/source/main.cpp,$(wildcard $(ROOT)/source/*.cpp))
+LUA_SRC  = $(wildcard $(ROOT)/libs/z8lua/*.c)
+LIB_SRC  = $(ROOT)/libs/lodepng/lodepng.cpp $(ROOT)/libs/miniz/miniz.c $(ROOT)/libs/simpleini/ConvertUTF.c
+PSP_SRC  = $(wildcard source/*.cpp) $(wildcard source/*.c)
+
+OBJS = $(patsubst %.cpp,%.o,$(patsubst %.c,%.o,$(CORE_SRC) $(LUA_SRC) $(LIB_SRC) $(PSP_SRC)))
+
+INCDIR = $(ROOT)/source $(ROOT)/libs/z8lua $(ROOT)/libs/lodepng $(ROOT)/libs/simpleini $(ROOT)/libs/miniz
+OPT ?= -O2 -g
+CFLAGS = $(OPT) -G0 -Wall -Wno-unused -Wno-sign-compare -DMINIZ_NO_TIME -D__PSP__ -fwrapv -DZ8LUA_WRAPV \
+         -DVER_STR=\"$(APP_VERSION)\" -MMD -MP $(EXTRA_CFLAGS)
+CXXFLAGS = $(CFLAGS) -std=gnu++17 -fpermissive
+ASFLAGS = $(CFLAGS)
+
+LIBDIR =
+# Import-table fix (see PSP_PORT.md): pull these ThreadMan/Utils stubs in the FIRST link pass so each
+# library's stubs stay contiguous for psp-fixup-imports. check-imports.py verifies the result.
+LDFLAGS = -Wl,-u,sceKernelCreateLwMutex,-u,sceKernelDeleteLwMutex,-u,sceKernelLockLwMutex,-u,sceKernelUnlockLwMutex \
+          -Wl,-u,sceKernelTryLockLwMutex,-u,sceKernelReferLwMutexStatusByID \
+          -Wl,-u,sceKernelReferSemaStatus,-u,sceKernelReferThreadStatus,-u,sceKernelDeleteThread,-u,sceKernelExitThread \
+          -Wl,-u,sceKernelDeleteMsgPipe,-u,sceKernelSendMsgPipe,-u,sceKernelTrySendMsgPipe \
+          -Wl,-u,sceKernelReceiveMsgPipe,-u,sceKernelTryReceiveMsgPipe,-u,sceKernelReferMsgPipeStatus \
+          -Wl,-u,sceKernelUtilsMt19937Init,-u,sceKernelUtilsMt19937UInt,-u,sceKernelLibcGettimeofday
+LIBS = -lstdc++ -lpspgu -lpspaudio -lpspctrl -lpsppower -lpsprtc -lm
+
+EXTRA_TARGETS = EBOOT.PBP
+PSP_EBOOT_TITLE = FAKE-08 (PICO-8 player)
+PSP_EBOOT_ICON ?= ICON0.PNG
+PSP_FW_VERSION = 500
+BUILD_PRX = 0
+
+PSPSDK = $(shell psp-config --pspsdk-path)
+include $(PSPSDK)/lib/build.mak
+
+# z8lua is C++ (fix32 numbers): compile every .c as C++ too
+%.o: %.c
+	$(CXX) $(CXXFLAGS) $(INCDIR:%=-I%) -x c++ -c $< -o $@
+
+-include $(OBJS:.o=.d)

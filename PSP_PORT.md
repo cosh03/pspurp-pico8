@@ -1,0 +1,163 @@
+# FAKE-08 on the PSP (TUPRP)
+
+Fork of [jtothebell/fake-08](https://github.com/jtothebell/fake-08) (branch `upstream` = 814991a)
+with a native PSP platform layer in `platform/psp`. Target: PSP-1000 (32 MB, 333 MHz, CFW).
+
+## Licences (checked 2026-11-28)
+
+Everything in this repository may be redistributed, source and binary, with notices kept:
+
+| Part | Licence | Notes |
+|---|---|---|
+| fake-08 | MIT | `LICENSE.MD` lists all third-party parts with their licence texts |
+| z8lua (`libs/z8lua`, vendored from jtothebell/z8lua e6928578) | MIT (Lua 5.2, PUC-Rio), Eris MIT (F. Nuecke), `fix32.h`/`lpico8lib.c` WTFPL 2 (Sam Hocevar) | |
+| zepto8-derived code (synth, filter, emoji, PXA decompressor) | WTFPL 2 | |
+| tac08-derived code (font, blitters, cart parsing) | MIT | |
+| lodepng | zlib | |
+| miniz | MIT | |
+| simpleini | MIT | |
+| oval drawing (`graphics.cpp`, StackOverflow answer 8448181) | CC BY-SA 3.0 | a few lines; attribution is in the source and LICENSE.MD |
+| pspsdk / newlib / libstdc++ | BSD / newlib licences / GPL + runtime exception | normal homebrew linking, no obligation on our code |
+
+Not in this repository:
+- `kernel_functions.prx` (used only for "return to the launcher", loaded from the game folder or
+  `ms0:/PSP/GAME/RetroArch`): part of RetroArch, GPLv3. Ship it as RetroArch's own file, not
+  inside our binary.
+- PICO-8 itself (Lexaloffle) is not used or needed. fake-08 is unrelated to Lexaloffle.
+- Carts: each cart has its own licence. Dank Tomb (krajzeg) is a free download on itch.io; it has no
+  explicit redistribution licence, so the hardware-test kit is for the owner's own use. Don't bundle
+  it in a public TUPRP release without the author's OK.
+
+## Architecture
+
+- `platform/psp/source/PspHost.cpp`: the `Host` for the PSP.
+  - Video: the PICO-8 screen (128x128, 4 bit, left pixel in the low nibble) is uploaded as is as a
+    `GU_PSM_T4` texture with a 16-colour CLUT built from the screen palette: no per-pixel CPU work.
+    One textured quad is drawn. Screen modes 1/2/3 (stretch), 129-131 (flip), 133-135 (rotate) are UV
+    changes. Select cycles 2x (256x256, sharp) / 272x272 nearest / 272x272 smooth.
+  - Timing: paced on the vblank counter. A late tick starts at once; after >4 vblanks late the
+    schedule restarts. A swap is never done twice in the same vblank (no tearing).
+  - Audio: our proven threaded design from the EasyRPG port. Output thread (prio 0x12) feeds a
+    22050 Hz stereo `sceAudioSRC` channel; mixer thread (0x14) runs `Audio::FillAudioBuffer` into a
+    4 x 512-sample ring. The cart's `sfx()`/`music()` calls happen inside `Vm::Step`, so the main
+    loop holds an audio lock around `Step` (the PSP has one core; this only orders work). Audio
+    threads never log or open files. If mixing ever takes >60% of a block the mixer yields so the
+    game is never starved.
+  - Input: d-pad or analog stick (dead zone 48/128); Cross/Triangle = PICO-8 O, Circle/Square = X,
+    Start = pause menu, Select = screen size, L+R+Start = quit (same as HOME).
+- `platform/psp/source/pspmain.cpp`: replaces `source/main.cpp`. 333 MHz first, HOME exit callback
+  (saves and exits; forced exit after 4 s if a cart hangs), start modes, own main loop (same steps
+  as `Vm::GameLoop` plus the audio lock and direct-mode exit), stats every 5 s to `pico.log`.
+- `platform/psp/source/psp_lua_alloc.cpp`: Lua allocator with size-class free lists (8-byte
+  classes to 256 B, 64-byte classes to 2 KB). Lua passes the old size, so blocks need no header and
+  there is no lock.
+- `platform/psp/source/psp_exec.c`: start another EBOOT on exit via `kernel_functions.prx`
+  (`sceKernelLoadExecVSHMs2`, like RetroArch / retro-launcher), fallback `sceKernelLoadExec`.
+
+### Start modes (TUPRP conventions, same as retro-launcher)
+1. No arguments, no `rpgp-launch.txt`: FAKE-08's cart picker. It lists `ms0:/PICO8/*.p8, *.png`
+   (subfolders via Up/Down) plus the carts in `<EBOOT folder>/roms`.
+2. `argv[1]` = cart path, `argv[2]` = EBOOT to start on exit (like our patched RetroArch cores).
+3. `rpgp-launch.txt` next to the EBOOT:
+   ```
+   kind=pico8
+   rom=roms/dankrelease.p8.png     (relative to the EBOOT folder, or ms0:/...)
+   return=none                     (or an EBOOT path, e.g. the TUPRP launcher)
+   ```
+In modes 2/3, leaving the cart (HOME, L+R+Start, or pause menu > "exit to menu") exits to `return`
+or the XMB. A cart that fails to load shows the picker with the error instead.
+
+Files next to the EBOOT: `pico.log` (log + stats), `settings.ini` (screen size), `cdata/` (cartdata
+saves), optional `psp.ini` with `maxskip=N` (see below).
+
+## Build
+
+pspdev toolchain (GCC 15, same as the EasyRPG port). `platform/psp/sync.sh` (laptop) rsyncs to
+moonfall (`~/psp-easyrpg/fake08`, -j10) or, if unreachable, the server
+(`/mnt/coshdata/psp-easyrpg/fake08`, -j4), runs `build.sh`, fetches `EBOOT.PBP` + `fake08.elf`.
+`build.sh` runs `check-imports.py`; it must print "89 stubs, each in exactly one library".
+Makefile flags: `-O2 -g -G0 -fwrapv -DZ8LUA_WRAPV`; the link uses the `-Wl,-u,<ThreadMan/Utils
+funcs>` import-table fix from the EasyRPG port (libc/pthread pull those stubs in a later link pass,
+psp-fixup-imports would then mis-assign them and LwMutex would never link).
+Debug: `EXTRA_CFLAGS=-DPSP_COUNT_OPS` adds Lua op counting and a CPU calibration line.
+
+## Performance work (emulator: PPSSPP, PSP-1000 model, 333 MHz; Dank Tomb, walking)
+
+Dank Tomb is a 60 fps cart (`_update60`) with dynamic lighting/shadows in Lua: it is CPU-heavy
+even on real PICO-8.
+
+| Step | Lua ticks/s | Note |
+|---|---|---|
+| first build | 11-14 | profile: interpreter 36%, malloc 22%, audio ~18% |
+| Lua size-class allocator, synth without double math | 14 | malloc 22% -> 5%, audio 18% -> 6% of samples |
+| **z8lua `luaV_execute` was compiled at -O0** (upstream `__attribute__((optimize("O0")))`) | 37-40 | see below |
+| `(int)fix32` without double, fast `lua_tonumber` in the API | ~43 | |
+| draw skipping like PICO-8 | **60** (35-52 drawn fps) | |
+
+Findings:
+1. **-O0 interpreter.** Upstream z8lua forces `optimize("O0")` on `luaV_execute` to stop GCC from
+   deleting the FORLOOP wrap-around check (fix32 add overflow is signed-overflow UB). Building
+   with `-fwrapv` makes overflow defined, so the attribute is skipped (`Z8LUA_WRAPV`). Verified:
+   `for i=0x7ff0,0x7fff`, `for i=-0x7ff0,-0x7fff,-1` and `for i=32760,32767,2` terminate with
+   16/16/4 iterations. Simple Lua loops got ~3.5x faster.
+2. **Soft-float doubles.** The PSP FPU is single precision. On the PSP `int32_t` is `long`, so
+   `(int)fix32` (every numeric table key in `luaH_get`, `luaV_gettable`, peek, shifts) picked the
+   implicit `operator double` path: 3 soft-float calls per conversion. Added `explicit operator
+   int` for `__PSP__` (same floor result as other platforms). `int x = lua_tonumber(L, n)` in the
+   API did the same; `picoluaapi.cpp` wraps `lua_tonumber` in a converter with truncation, the same
+   result as before.
+3. **Synth.** Positions (`offset`, `time`, music offset) were doubles advanced per sample per
+   channel (soft-float adds, divides, floor, fmod, exp2 per sample). Now `p8pos`: 32.32 fixed point
+   (exact, integer adds), note-step and note-frequency tables, `frac1()` instead of `fmodf`, int end
+   checks. Silent channels (input 0 for >1024 samples, longer than the reverb buffers, filters
+   decayed) are skipped. Checked natively against upstream's synth (`tools/audiocmp`, Dank Tomb
+   music, 40 s): same loudness; loudness envelope correlation 0.97-0.9999 per 5 s and back to 0.997+
+   at pattern boundaries (no cumulative timing drift). The remaining sample differences are
+   oscillator phase rounding (float vs double phase increment), which can't be heard.
+4. **malloc.** newlib malloc takes a lock per call; Lua allocates constantly. The size-class
+   allocator removed most of it. `print()` no longer allocates two std::strings per call.
+5. **Draw skipping.** Like PICO-8, a 60 fps cart that runs late keeps calling `_update60` every
+   frame and skips `_draw`. PICO-8 never skips two in a row (>= 30 drawn fps); we allow `maxskip`
+   in a row (default 2, so >= 20 drawn fps) because real hardware is likely slower than PPSSPP's
+   cycle estimate. Set `maxskip=1` in `psp.ini` for PICO-8 behaviour.
+6. -O3 instead of -O2: no measurable gain. Lua generational GC or a larger GC pause: no gain.
+
+Current profile (emulator, Dank Tomb): Lua interpreter and table access are most of the time, audio
+~15% (all 4 channels in use by the music), drawing (GU) ~0%.
+
+### Frog08 comparison
+Frog08 is a libretro frontend running the **retro8** core (strings: `PSP_LIBRETRO`,
+`retro8_color_depth`), not fake-08. In PPSSPP it needs the PSP-2000 model (it allocates a 20 MB
+heap and loops on the PSP-1000 model). There it shows 60 flips/s and ~11% idle, and its hottest
+spot is right after the malloc lock call. Its import table is broken (NO_SUCH_LWMUTEX), so every
+malloc makes a failing kernel call. PPSSPP charges almost nothing for that; on the real PSP it is
+expensive and fits "far too slow". So PPSSPP numbers don't predict real-hardware speed for
+these builds; the hardware test decides.
+
+### Exit
+Tested in PPSSPP: pause menu > "exit to menu" in direct mode -> LoadExec of the `return` EBOOT
+(works); L+R+Start in picker mode -> cartdata + settings saved, clean exit to the XMB (PPSSPP
+menu). HOME uses the same path (sets the same flag) but PPSSPP can't send HOME.
+
+## Upstream-worthy fixes in shared code
+- `hostCommonFunctions.cpp`: settings/cartdata files were opened with `freopen(..., stderr)`, which
+  closes the logger's stream (it is also stderr); later log writes went to a closed FILE. Now
+  `fopen`. The PSP logger also opens its own stream.
+- `Input.cpp`: btnp auto-repeat applied to the pause button (holding Start >15 frames re-toggled
+  the menu); the repeat interval read the delay register.
+- `-fwrapv` instead of `optimize("O0")` (see above); `print()` allocations.
+
+## Testing in the emulator
+On moonfall (laptop runs no emulator): `platform/psp/tools/emutest.sh <localdir> [prof]` copies
+the EBOOT to `ms/PSP/GAME/TUPRP-PICO8`, runs `tools/play2.sh` (Xvfb :78) there, starts Dank Tomb
+from the picker, walks, and prints the stats lines and the average drawn fps.
+`tools/rplay.sh` runs any key script. `tools/symprof.py` symbolises `prof.mjs` samples.
+Emulator memstick root `ms0:/` = `emu-home2/.config/ppsspp` (test carts in `PICO8/tests`);
+`ms0:/PSP` links to `ms/PSP`.
+
+## Left to do
+- Real-hardware numbers (hwtest kit `~/psp-easyrpg/hwtest-pico8`): read the `stats:` lines in
+  `pico.log`.
+- Pause-menu "exit to settings" and FAKE-08's other screen modes 5-7 (mirroring) are not done
+  (upstream doesn't do them on 3DS either).
+- TUPRP integration: per-cart EBOOT + icon (rpgp-launch.txt, kind=pico8), launcher entry.
