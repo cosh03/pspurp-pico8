@@ -42,4 +42,9 @@ LUAI_FUNC void luaV_arith (lua_State *L, StkId ra, const TValue *rb,
 LUAI_FUNC void luaV_objlen (lua_State *L, StkId ra, const TValue *rb);
 
 LUAI_FUNC lua_Number luaV_peek(struct lua_State *L, lua_Number a, int count);
+/* PICO-8 builtins that OP_CALL may compute inline (see lvm.c, z8_intrinsic) */
+enum { Z8I_BAND, Z8I_BOR, Z8I_BXOR, Z8I_SHL, Z8I_SHR, Z8I_FLR, Z8I_MIN, Z8I_MAX, Z8I_ABS,
+       Z8I_PEEK, Z8I_POKE, Z8I_COUNT };
+LUAI_FUNC void z8_set_intrinsic (int id, lua_CFunction f);
+
 #endif

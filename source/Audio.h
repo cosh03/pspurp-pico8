@@ -91,6 +91,8 @@ class Audio {
     PicoRam* _memory;
     audioState_t _audioState;
     bool _paused;
+    // 0: synthesize at 22050 Hz (PICO-8's rate); 1: at 11025 Hz (half the work, for slow CPUs)
+    int _rate_shift = 0;
 
     void set_music_pattern(int pattern);
     void update_sfx_state(sfx_state& cur_sfx, z8::synth_param& new_synth, 
@@ -119,4 +121,7 @@ class Audio {
     void FillMonoAudioBuffer(void *audioBuffer,size_t offset, size_t size);
 
     void setPaused(bool paused);
+    // Output rate 22050 >> shift. Takes effect at the next resetAudioState (cart start).
+    void setRateShift(int shift) { _rate_shift = shift; }
+    int sampleRate() const { return 22050 >> _rate_shift; }
 };

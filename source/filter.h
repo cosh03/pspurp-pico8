@@ -28,9 +28,9 @@ public:
     };
 
     filter() = default;
-    filter(type t, float freq, float q, float gain);
+    filter(type t, float freq, float q, float gain, float rate = 22050);
 
-    void init(type t, float freq, float q, float gain);
+    void init(type t, float freq, float q, float gain, float rate = 22050);
     float run(float input);
 
     float c1 = 0, c2 = 0, c3 = 0, c4 = 0, c5 = 0;

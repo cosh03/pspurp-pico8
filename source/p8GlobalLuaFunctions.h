@@ -534,6 +534,7 @@ function __z8_reset_cartdata()
 end
 
 function __z8_run_cart(cart_code)
+    __z8_error = nil
     -- Glue code that manages the game loop after the cart's code runs.
     local glue_code = [[--
         if (_init) _init()
@@ -601,7 +602,36 @@ function __z8_run_cart(cart_code)
 end
 
 -- FIXME: this function is quite a mess
+-- runtime error screen: like PICO-8, the cart stops and the error stays on screen
+-- (the pause menu still works: exit to menu, reset cart)
+function __z8_draw_error()
+    camera() clip() pal() fillp()
+    rectfill(0, 0, 127, 127, 0)
+    color(8) print("runtime error", 1, 1)
+    local y, s = 9, __z8_error
+    color(6)
+    while #s > 0 and y < 116 do
+        local nl = 0
+        for j = 1, min(#s, 32) do if sub(s, j, j) == "\n" then nl = j break end end
+        local n = nl > 0 and nl - 1 or min(#s, 32)
+        print(sub(s, 1, n), 1, y)
+        s = sub(s, n + (nl > 0 and 2 or 1))
+        y += 6
+    end
+    color(5) print("start: menu", 1, 122)
+end
+
 function __z8_tick()
+    if __z8_error then
+        _update_buttons()
+        if __ispaused() then
+            __f08_menu_update()
+            __f08_menu_draw()
+        else
+            __z8_draw_error()
+        end
+        return 0
+    end
     if (costatus(__z8_loop) == "dead") return -1
 
     -- Check if pause menu is active
@@ -628,10 +658,11 @@ function __z8_tick()
     if __z8_stopped then
         __z8_stopped = false -- FIXME: what now?
     elseif not ret then
-        printh(tostr(err))
-        -- Return to menu on error
-        __loaddefaultcart()
-        return -1
+        -- keep the error on screen and in the log instead of jumping to the cart loader
+        __z8_error = tostr(err)
+        printh("runtime error: "..__z8_error)
+        __z8_draw_error()
+        return 0
     end
     return 0
 end

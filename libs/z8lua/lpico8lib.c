@@ -21,8 +21,12 @@
 #include "lauxlib.h"
 #include "llimits.h"
 #include "lobject.h"
+#include "lvm.h"
 
 #include "trigtables.h"
+#include "lfastapi.h"
+#undef lua_tonumber
+#define lua_tonumber(L,i) z8_tonumber(L,i)
 
 static int pico8_max(lua_State *l) {
     lua_pushnumber(l, lua_Number::max(lua_tonumber(l, 1), lua_tonumber(l, 2)));
@@ -416,5 +420,15 @@ static const luaL_Reg pico8lib[] = {
 LUAMOD_API int luaopen_pico8 (lua_State *L) {
   lua_pushglobaltable(L);
   luaL_setfuncs(L, pico8lib, 0);
+  /* builtins that OP_CALL may compute inline (lvm.c) */
+  z8_set_intrinsic(Z8I_BAND, pico8_band);
+  z8_set_intrinsic(Z8I_BOR, pico8_bor);
+  z8_set_intrinsic(Z8I_BXOR, pico8_bxor);
+  z8_set_intrinsic(Z8I_SHL, pico8_shl);
+  z8_set_intrinsic(Z8I_SHR, pico8_shr);
+  z8_set_intrinsic(Z8I_FLR, pico8_flr);
+  z8_set_intrinsic(Z8I_MIN, pico8_min);
+  z8_set_intrinsic(Z8I_MAX, pico8_max);
+  z8_set_intrinsic(Z8I_ABS, pico8_abs);
   return 1;
 }

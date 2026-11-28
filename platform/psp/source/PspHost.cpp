@@ -52,18 +52,20 @@ int ticks_per_frame = 1; // vblanks per host tick (1 = 60 Hz loop)
 
 bool tick_late = false;   // this tick started after its vblank
 int skipped_run = 0;      // consecutive skipped _draw calls
-int max_skip = 2;         // psp.ini maxskip=: 1 = PICO-8 behaviour (>= 30 drawn fps)
+int max_skip = 3;         // psp.ini maxskip=: 1 = PICO-8 behaviour (>= 30 drawn fps)
 
 // ---- input ----------------------------------------------------------------------------------
 unsigned int pad_now = 0, pad_prev = 0;
 const int STICK_DEAD = 48; // of 128
 
 // ---- audio ----------------------------------------------------------------------------------
-// PICO-8 synthesises at 22050 Hz; the hardware SRC channel converts to 44.1 kHz.
-const int AUDIO_RATE = 22050;
-const int AUDIO_SAMPLES = 512; // multiple of 64; 23 ms per block
-const int AUDIO_BYTES = AUDIO_SAMPLES * 4; // stereo s16
-const uint32_t AUDIO_BLOCK_US = (uint32_t)((uint64_t)AUDIO_SAMPLES * 1000000 / AUDIO_RATE);
+// PICO-8 synthesises at 22050 Hz; psp.ini audiorate=11025 halves the synth work. The hardware
+// SRC channel converts either to 44.1 kHz. Blocks last ~23 ms at both rates.
+int audio_rate = 11025;   // default: half the synth work (real PSP hardware needs it); psp.ini audiorate=22050
+int audio_samples = 512;   // multiple of 64
+int audio_bytes = 512 * 4; // stereo s16
+uint32_t audio_block_us = 23219;
+const int AUDIO_BYTES = 512 * 4; // buffer size (largest block)
 const int RING_BLOCKS = 4;
 const int DMA_BUFFERS = 4;
 
@@ -82,7 +84,7 @@ int mixer_main(SceSize, void*) {
 		if (sceKernelWaitSema(ring_free, 1, nullptr) < 0 || audio_term) break;
 		sceKernelWaitSema(audio_mutex, 1, nullptr);
 		uint32_t start = sceKernelGetSystemTimeLow();
-		audio_engine->FillAudioBuffer(ring[write].data, 0, AUDIO_SAMPLES);
+		audio_engine->FillAudioBuffer(ring[write].data, 0, audio_samples);
 		uint32_t used = sceKernelGetSystemTimeLow() - start;
 		sceKernelSignalSema(audio_mutex, 1);
 		psp_stats.audio_blocks++;
@@ -90,7 +92,7 @@ int mixer_main(SceSize, void*) {
 		if (used > psp_stats.audio_max_us) psp_stats.audio_max_us = used;
 		// This thread outranks the game. If mixing cannot keep up the ring never fills and the game
 		// would starve: give it time (sound gets gaps, game keeps running).
-		if (used > AUDIO_BLOCK_US * 6 / 10) sceKernelDelayThread(used / 2);
+		if (used > audio_block_us * 6 / 10) sceKernelDelayThread(used / 2);
 		sceKernelSignalSema(ring_full, 1);
 		write = (write + 1) % RING_BLOCKS;
 	}
@@ -98,24 +100,24 @@ int mixer_main(SceSize, void*) {
 }
 
 int output_main(SceSize, void*) {
-	if (sceAudioSRCChReserve(AUDIO_SAMPLES, AUDIO_RATE, 2) < 0) {
+	if (sceAudioSRCChReserve(audio_samples, audio_rate, 2) < 0) {
 		psp_stats.audio_error = 1;
 		return 0;
 	}
 	int read = 0, di = 0;
 	while (!audio_term) {
 		AudioBlock& out = dma[di];
-		SceUInt timeout = AUDIO_BLOCK_US / 2;
+		SceUInt timeout = audio_block_us / 2;
 		if (sceKernelWaitSema(ring_full, 1, &timeout) == 0) {
 			if (audio_term) break;
-			memcpy(out.data, ring[read].data, AUDIO_BYTES);
+			memcpy(out.data, ring[read].data, audio_bytes);
 			sceKernelSignalSema(ring_free, 1);
 			read = (read + 1) % RING_BLOCKS;
 		} else {
-			memset(out.data, 0, AUDIO_BYTES);
+			memset(out.data, 0, audio_bytes);
 			psp_stats.audio_underruns++;
 		}
-		sceKernelDcacheWritebackRange(out.data, AUDIO_BYTES);
+		sceKernelDcacheWritebackRange(out.data, audio_bytes);
 		sceAudioSRCOutputBlocking(PSP_AUDIO_VOLUME_MAX, out.data);
 		di = (di + 1) % DMA_BUFFERS;
 	}
@@ -188,12 +190,15 @@ void list_carts_in(const string& dir, vector<string>& out) {
 } // namespace
 
 PspStats psp_stats;
+int psp_tick_drew = -1;
 
 // __f08_skipdraw() for the cart glue (60 fps carts): skip this _draw when the loop runs late, at
-// most max_skip times in a row. PICO-8 itself drops to 30 drawn fps (max_skip 1); the default 2
-// keeps the game speed right on a slower PSP at >= 20 drawn fps.
+// most max_skip times in a row. PICO-8 itself drops to 30 drawn fps (max_skip 1); the default 3
+// keeps the game speed right on the real PSP at >= 15 drawn fps (Dank Tomb's _draw alone takes
+// about two frames there).
 extern "C++" int psp_lua_skipdraw(lua_State* L) {
 	bool skip = tick_late && skipped_run < max_skip;
+	psp_tick_drew = skip ? 0 : 1;
 	skipped_run = skip ? skipped_run + 1 : 0;
 	if (skip) psp_stats.cart_draw_skips++;
 	lua_pushboolean(L, skip);
@@ -251,11 +256,18 @@ void Host::oneTimeSetup(Audio* audio) {
 		while (fgets(line, sizeof line, f)) {
 			int v;
 			if (sscanf(line, "maxskip=%d", &v) == 1 && v >= 0 && v <= 8) max_skip = v;
+			if (sscanf(line, "audiorate=%d", &v) == 1 && (v == 11025 || v == 22050)) audio_rate = v;
 		}
 		fclose(f);
 	}
 	if (stretch != PixelPerfect && stretch != StretchToFit && stretch != StretchToFill)
 		stretch = PixelPerfect;
+
+	audio_samples = audio_rate == 11025 ? 256 : 512;
+	audio_bytes = audio_samples * 4;
+	audio_block_us = (uint32_t)((uint64_t)audio_samples * 1000000 / audio_rate);
+	audio->setRateShift(audio_rate == 11025 ? 1 : 0);
+	Logger_Write("audio: %d Hz, %d-sample blocks, maxskip %d\n", audio_rate, audio_samples, max_skip);
 
 	next_vcount = sceDisplayGetVcount();
 	audio_start();
@@ -314,8 +326,9 @@ bool Host::shouldRunMainLoop() {
 }
 
 // Paced on the display's vblank counter (59.94 Hz). When a tick runs late the next one starts
-// right away (no sleep) instead of waiting for a vblank, so a heavy 30 fps frame followed by its
-// light odd tick still averages out; after a long stall (loading) the schedule restarts.
+// right away (no sleep) instead of waiting for a vblank, so a heavy frame followed by light ones
+// (skipped draws, 30 fps odd ticks) averages out. Only after a long stall (>8 vblanks, e.g.
+// loading) does the schedule restart; dropping time earlier made heavy carts run in slow motion.
 void Host::waitForTargetFps() {
 	unsigned int vc = sceDisplayGetVcount();
 	tick_late = (int)(vc - next_vcount) > 0;
@@ -324,7 +337,7 @@ void Host::waitForTargetFps() {
 		while ((int)(next_vcount - sceDisplayGetVcount()) > 0)
 			sceDisplayWaitVblankStart();
 		psp_stats.idle_us += (uint32_t)(sceKernelGetSystemTimeWide() - idle0);
-	} else if ((int)(vc - next_vcount) > 4) {
+	} else if ((int)(vc - next_vcount) > 8) {
 		next_vcount = vc;
 		psp_stats.resyncs++;
 	}

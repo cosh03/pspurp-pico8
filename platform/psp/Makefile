@@ -12,7 +12,8 @@ OBJS = $(patsubst %.cpp,%.o,$(patsubst %.c,%.o,$(CORE_SRC) $(LUA_SRC) $(LIB_SRC)
 
 INCDIR = $(ROOT)/source $(ROOT)/libs/z8lua $(ROOT)/libs/lodepng $(ROOT)/libs/simpleini $(ROOT)/libs/miniz
 OPT ?= -O2 -g
-CFLAGS = $(OPT) -G0 -Wall -Wno-unused -Wno-sign-compare -DMINIZ_NO_TIME -D__PSP__ -fwrapv -DZ8LUA_WRAPV \
+WRAPV ?= -fwrapv -DZ8LUA_WRAPV
+CFLAGS = $(OPT) -G0 -Wall -Wno-unused -Wno-sign-compare -DMINIZ_NO_TIME -D__PSP__ $(WRAPV) \
          -DVER_STR=\"$(APP_VERSION)\" -MMD -MP $(EXTRA_CFLAGS)
 CXXFLAGS = $(CFLAGS) -std=gnu++17 -fpermissive
 ASFLAGS = $(CFLAGS)
@@ -42,3 +43,6 @@ include $(PSPSDK)/lib/build.mak
 	$(CXX) $(CXXFLAGS) $(INCDIR:%=-I%) -x c++ -c $< -o $@
 
 -include $(OBJS:.o=.d)
+
+# synth: float-only code where fast-math is safe (turns divisions by constants into multiplies)
+$(ROOT)/source/Audio.o $(ROOT)/source/synth.o $(ROOT)/source/filter.o: CXXFLAGS += -ffast-math

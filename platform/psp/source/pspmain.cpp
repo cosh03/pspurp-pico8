@@ -134,6 +134,8 @@ int main(int argc, char* argv[]) {
 	uint64_t busy_us = 0;
 	uint32_t stat_ticks0 = 0, stat_draws0 = 0, worst_us = 0;
 	uint32_t audio_us0 = 0, audio_blocks0 = 0;
+	uint64_t upd_draw_us = 0, upd_only_us = 0;
+	uint32_t upd_draw_n = 0, upd_only_n = 0;
 
 	while (host->shouldRunMainLoop()) {
 		host->waitForTargetFps();
@@ -142,8 +144,14 @@ int main(int argc, char* argv[]) {
 
 		// Audio state (sfx/music) is changed by the cart; the mixer thread must not run meanwhile
 		psp_audio_lock();
+		psp_tick_drew = -1;
+		uint32_t step0 = sceKernelGetSystemTimeLow();
 		vm->Step();
+		uint32_t step_us = sceKernelGetSystemTimeLow() - step0;
 		psp_audio_unlock();
+		// cost of a frame with and without _draw (60 fps carts); audio preemption included
+		if (psp_tick_drew == 1) { upd_draw_us += step_us; upd_draw_n++; }
+		else if (psp_tick_drew == 0) { upd_only_us += step_us; upd_only_n++; }
 		host->changeStretch(); // Select, seen by the cart's last button scan
 
 		if (direct) {
@@ -166,6 +174,10 @@ int main(int argc, char* argv[]) {
 			Logger_Write("lua ops/s=%u ", (unsigned)((uint64_t)psp_lua_ops * 1000000 / dt));
 			psp_lua_ops = 0;
 #endif
+			Logger_Write("step_us: update+draw=%u update_only=%u ",
+				upd_draw_n ? (unsigned)(upd_draw_us / upd_draw_n) : 0, upd_only_n ? (unsigned)(upd_only_us / upd_only_n) : 0);
+			upd_draw_us = upd_only_us = 0;
+			upd_draw_n = upd_only_n = 0;
 			Logger_Write("draw=%u%% cart_draw_skips=%u ", (unsigned)(psp_stats.draw_us * 100 / dt), psp_stats.cart_draw_skips);
 			psp_stats.cart_draw_skips = 0;
 			psp_stats.draw_us = 0;

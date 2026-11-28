@@ -13,7 +13,7 @@ using namespace std;
 #include "printHelper.h"
 #include "emojiconversion.h"
 
-#ifdef __PSP__
+#if defined(__PSP__) && !defined(PSP_NO_FASTNUM)
 // lua_tonumber returns a fix32. Assigning it to an int goes through fix32's implicit double
 // conversion, which is soft-float on the PSP (several per API call: pset, spr, rectfill...).
 // This wrapper converts directly, with the same result (truncation toward zero).
@@ -38,8 +38,9 @@ struct FastLuaNum {
     operator unsigned long() const { return (unsigned long)trunc(v); }
 };
 }
+#include "lfastapi.h"
 #undef lua_tonumber
-#define lua_tonumber(L,i) (FastLuaNum{lua_tonumberx(L,(i),NULL)})
+#define lua_tonumber(L,i) (FastLuaNum{z8_tonumber(L,(i))})
 #endif
 
 //extern "C" {
@@ -1303,6 +1304,9 @@ int printh(lua_State *L) {
         str = lua_tolstring(L, 1, nullptr);
         std::string utf8str = charset::pico8_to_utf8(str);
         printf("%s\n", utf8str.c_str());
+#ifdef __PSP__
+        Logger_Write("printh: %s\n", utf8str.c_str());
+#endif
     }
     return 0;
 }

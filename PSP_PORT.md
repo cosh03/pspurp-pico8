@@ -139,10 +139,58 @@ Tested in PPSSPP: pause menu > "exit to menu" in direct mode -> LoadExec of the 
 (works); L+R+Start in picker mode -> cartdata + settings saved, clean exit to the XMB (PPSSPP
 menu). HOME uses the same path (sets the same flag) but PPSSPP can't send HOME.
 
+## Round 2 (2026-11-29): real PSP-1000 results and fixes
+
+Hardware test 1 (`hwtest-pico8/pico-hw1.log`, Dank Tomb via its own icon): ticks/s 34-55,
+draws/s 19-27, busy 96-99%, audio 21-29%. The real PSP is roughly 1.8x slower than PPSSPP's
+cycle estimate. Per-frame cost split (new `step_us` stats): `_update60` ~1.1 ms, `_update60` +
+`_draw` 11-18 ms in the emulator, so Dank Tomb's `_draw` (lighting) takes about two frames on the
+real PSP. With max 2 skipped draws the loop fell more than 4 vblanks behind, the pacing reset and
+dropped that time: slow motion.
+
+**"Crash" when leaving the first room = upstream fake-08 bug, fixed.** z8lua's OP_GETTABLE had a
+"sandbox fallback": any table read with a string key that gave nil returned the global with that
+name. Dank Tomb's `ex(fw,"id",e)` does `fw[k]=fw[k] or {}`, so `fw.id` became the global map grid
+`id`; at the room change `ge.qj*0.125` failed on a grid row, and fake-08 silently loaded the
+default cart (direct mode then exited). Reproduced with pristine upstream fake-08 (native headless
+runner) too. Fix: fall back only when the indexed register is a local named `_ENV` (debug info),
+which is the Ex-Terra case the fallback was written for. Test cart: `t[k]` -> nil, `local _ENV`
+lookups still find builtins.
+
+**Runtime errors** now show a PICO-8-style "runtime error" screen with the message (logged to
+pico.log as `printh: runtime error: ...`); the cart stops; Start opens the pause menu (reset cart,
+exit). No more silent switch to the cart loader.
+
+**Speed** (all verified bit-identical: FNV hash of screen + audio every frame over 3000 frames of
+Dank Tomb incl. room changes, fast paths on vs off vs the old -O0 interpreter):
+- OP_CALL intrinsics: when the called value is still the original builtin C function (pointer
+  compare via a 64-entry hash), the argument count is plain and all arguments are numbers,
+  `band bor bxor shl shr flr min max abs peek(addr) poke(addr,v)` are computed in the
+  interpreter, also for nested calls (`B=0`). Call frames per frame in Dank Tomb: ~15k -> ~4k.
+- Lua 5.3-style inline fast paths for GETTABLE/GETTABUP/SELF/SETTABLE on plain tables.
+- `z8_tonumber` (lfastapi.h): inline stack read for the API functions.
+- Plain-text glyph fast path (no per-pixel division/call); inline `setPixelNibble`.
+- `-ffast-math` for Audio/synth/filter only.
+- Synth rate selectable: `Audio::setRateShift(1)` = 11025 Hz (reverb delays, filter coefficients,
+  steps scaled). PSP default **11025** (`psp.ini audiorate=22050` for the original). Checked
+  against upstream 22 kHz output: loudness +2%, envelope correlation 0.91-0.98 (aliasing/beats,
+  timing does not drift). Audio CPU in the emulator 14% -> 7%.
+- Pacing restarts only after >8 vblanks behind (was 4); `maxskip` default 3 (>= 15 drawn fps).
+
+Results: native instruction count (callgrind, 700 frames) 4.85G -> 4.14G with audio at 22 kHz;
+call setup/teardown 671M -> 158M. Emulator (Dank Tomb walk): drawn fps 46.5 -> 59.6 average at 60
+ticks/s, audio 7%. Expected on the real PSP (from the hw1 split): full game speed (60 ticks/s)
+with roughly 30-35 drawn fps (was 34-55 ticks/s, 19-27 draws/s); this needs hardware test 2.
+
+Tools: `tools/headless/` (native runner with stub host, fixed RNG seed, frame hashes; build.sh),
+`tools/roomtest.sh` (emulator: walk out of the first room), `tools/audiocmp/` (F08_RATESHIFT=1
+compares the 11 kHz synth). callgrind (valgrind) is installed on moonfall.
+
 ## Upstream-worthy fixes in shared code
 - `hostCommonFunctions.cpp`: settings/cartdata files were opened with `freopen(..., stderr)`, which
   closes the logger's stream (it is also stderr); later log writes went to a closed FILE. Now
   `fopen`. The PSP logger also opens its own stream.
+- `lvm.c`: the OP_GETTABLE sandbox fallback broke `t[k]` for every table (see round 2).
 - `Input.cpp`: btnp auto-repeat applied to the pause button (holding Start >15 frames re-toggled
   the menu); the repeat interval read the delay register.
 - `-fwrapv` instead of `optimize("O0")` (see above); `print()` allocations.

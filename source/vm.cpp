@@ -12,6 +12,7 @@
 #include <ctime>
 
 #include "vm.h"
+#include "lvm.h"
 #ifdef __PSP__
 void* psp_lua_alloc(void* ud, void* ptr, size_t osize, size_t nsize);
 int psp_lua_skipdraw(lua_State* L);
@@ -133,6 +134,9 @@ bool _initializeLuaState(lua_State* luaState) {
     lua_register(luaState, "memset", api_memset);
     lua_register(luaState, "peek", peek);
     lua_register(luaState, "poke", poke);
+    // OP_CALL computes 1-address peek / 2-argument poke inline (same results, no call frame)
+    z8_set_intrinsic(Z8I_PEEK, peek);
+    z8_set_intrinsic(Z8I_POKE, poke);
     lua_register(luaState, "peek2", peek2);
     lua_register(luaState, "poke2", poke2);
     lua_register(luaState, "peek4", peek4);
@@ -304,7 +308,7 @@ Vm::Vm(
     //reset audio
     _audio->resetAudioState();
 
-#ifdef __PSP__
+#if defined(__PSP__) && !defined(PSP_NO_POOL)
     // size-class allocator, see platform/psp/source/psp_lua_alloc.cpp
     _luaState = lua_newstate(psp_lua_alloc, nullptr);
 #ifdef PSP_GC_GEN

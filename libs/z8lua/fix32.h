@@ -232,7 +232,7 @@ struct fix32
     
 #endif
 
-#if defined(__PSP__)
+#if defined(__PSP__) && !defined(PSP_NO_FASTINT)
     // int32_t is long here: without these, (int)x picks the implicit double conversion, which is
     // soft-float on the PSP (Lua does (int) for every numeric table key). Same result as the
     // int32_t conversion used where int32_t is int: floor.

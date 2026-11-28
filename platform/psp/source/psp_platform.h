@@ -13,6 +13,7 @@ struct PspStats {
 };
 
 extern PspStats psp_stats;
+extern int psp_tick_drew; // set by __f08_skipdraw: 1 = this tick runs _draw, 0 = skipped
 extern volatile int psp_exit_requested;
 extern std::string psp_eboot_dir;
 

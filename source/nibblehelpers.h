@@ -19,6 +19,12 @@ int getCombinedIdx(int x, int y);
 
 int isValidSprIdx(int x, int y);
 
-void setPixelNibble(const int x, const int y, uint8_t value, uint8_t* targetBuffer);
+// inline: called once per pixel by the blitters (a call per pixel is costly on slow CPUs)
+inline void setPixelNibble(const int x, const int y, uint8_t value, uint8_t* targetBuffer) {
+	uint8_t& b = targetBuffer[COMBINED_IDX(x, y)];
+	b = (x & 1) ? (b & 0x0f) | (value << 4 & 0xf0) : (b & 0xf0) | (value & 0x0f);
+}
 
-uint8_t getPixelNibble(const int x, const int y, const uint8_t* targetBuffer);
+inline uint8_t getPixelNibble(const int x, const int y, const uint8_t* targetBuffer) {
+	return (x & 1) ? targetBuffer[COMBINED_IDX(x, y)] >> 4 : targetBuffer[COMBINED_IDX(x, y)] & 0x0f;
+}

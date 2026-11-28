@@ -19,15 +19,15 @@ namespace z8
 
 static constexpr float F_TAU = 6.283185307179586f;
 
-filter::filter(type t, float freq, float q, float gain)
+filter::filter(type t, float freq, float q, float gain, float rate)
 {
-    init(t, freq, q, gain);
+    init(t, freq, q, gain, rate);
 }
 
-void filter::init(type t, float freq, float q, float gain)
+void filter::init(type t, float freq, float q, float gain, float rate)
 {
     // Formulae are from https://www.w3.org/TR/audio-eq-cookbook/
-    float w0 = F_TAU * freq / 22050;
+    float w0 = F_TAU * freq / rate;
     float cosw0 = std::cos(w0);
     float a = std::pow(10.0f, gain / 40);
     float alpha;

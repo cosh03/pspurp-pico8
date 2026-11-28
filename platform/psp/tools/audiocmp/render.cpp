@@ -13,11 +13,15 @@ int main(int argc, char** argv) {
     mem->Reset();
     memcpy(mem->data, &cart.CartRom, sizeof(cart.CartRom));
     Audio audio(mem);
+    int rate = 22050;
+#ifdef HAVE_RATESHIFT
+    if (getenv("F08_RATESHIFT")) { audio.setRateShift(1); audio.resetAudioState(); rate = 11025; }
+#endif
     audio.api_music(atoi(argv[2]), 0, 0);
     int secs = atoi(argv[3]);
     static int16_t buf[512];
     FILE* f = fopen(argv[4], "wb");
-    for (int i = 0; i < secs * 22050 / 512; i++) {
+    for (int i = 0; i < secs * rate / 512; i++) {
         if (argc > 5 && i == 20) audio.api_sfx(atoi(argv[5]), -1, 0, 0);
         audio.FillMonoAudioBuffer(buf, 0, 512);
         fwrite(buf, 2, 512, f);

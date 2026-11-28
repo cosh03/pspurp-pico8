@@ -1,0 +1,49 @@
+// Native headless runner (for debugging the VM off the PSP): loads a cart, plays a fixed input
+// script, prints printh output. Usage: headless <cart> <frames> [script]
+// script: comma list of <startframe>:<buttons hex>, e.g. "60:10,70:0,120:10,130:0,200:4"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include "vm.h"
+#include "PicoRam.h"
+#include "Audio.h"
+#include "logger.h"
+#include "stubhost.h"
+
+int main(int argc, char** argv) {
+    StubHost* host = new StubHost();
+    PicoRam* memory = new PicoRam();
+    memory->Reset();
+    Audio* audio = new Audio(memory);
+    Vm* vm = new Vm(host, memory, nullptr, nullptr, audio);
+    vm->LoadCart(argv[1], false);
+    vm->vm_run();
+    vm->api_srand(z8::fix32(1)); // deterministic runs (vm_run seeds from the clock)
+    uint32_t hash = 2166136261u;
+    int frames = atoi(argv[2]);
+    std::string script = argc > 3 ? argv[3] : "";
+    uint8_t held = 0, prev = 0;
+    static int16_t abuf[368];
+    for (int f = 0; f < frames; f++) {
+        size_t p = 0;
+        while (p < script.size()) {
+            size_t c = script.find(',', p); if (c == std::string::npos) c = script.size();
+            int sf; unsigned b;
+            if (sscanf(script.c_str() + p, "%d:%x", &sf, &b) == 2 && sf == f) held = b;
+            p = c + 1;
+        }
+        host->stubInput(held & ~prev, held);
+        prev = held;
+        vm->Step();
+        audio->FillMonoAudioBuffer(abuf, 0, 368);
+        // FNV-1a over the screen (0x6000-0x7fff) and the audio block
+        for (int k = 0x6000; k < 0x8000; k++) hash = (hash ^ memory->data[k]) * 16777619u;
+        for (int k = 0; k < 368; k++) hash = (hash ^ (uint16_t)abuf[k]) * 16777619u;
+        if (f % 300 == 299) printf("frame %d hash %08x\n", f, hash);
+        std::string cur = vm->CurrentCartFilename();
+        if (cur.find("DEFAULT") != std::string::npos) { printf("frame %d: switched to default cart\n", f); return 1; }
+    }
+    printf("ok, %d frames\n", frames);
+    return 0;
+}

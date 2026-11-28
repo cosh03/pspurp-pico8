@@ -60,8 +60,8 @@ void Audio::resetAudioState() {
         std::memset(_audioState._sfxChannels[i].reverb_4, 0, sizeof(_audioState._sfxChannels[i].reverb_4));
         
         // Reset damp filters
-        _audioState._sfxChannels[i].damp1 = z8::filter(z8::filter::type::highshelf, 2400.0f, 1.0f, -6.0f);
-        _audioState._sfxChannels[i].damp2 = z8::filter(z8::filter::type::highshelf, 1000.0f, 1.0f, -12.0f);
+        _audioState._sfxChannels[i].damp1 = z8::filter(z8::filter::type::highshelf, 2400.0f, 1.0f, -6.0f, (float)sampleRate());
+        _audioState._sfxChannels[i].damp2 = z8::filter(z8::filter::type::highshelf, 1000.0f, 1.0f, -12.0f, (float)sampleRate());
     }
 }
 
@@ -427,8 +427,8 @@ void Audio::update_sfx_state(sfx_state& cur_sfx, z8::synth_param& new_synth,
 
     // PICO-8 exports instruments as 22050 Hz WAV files with 183 samples
     // per speed unit per note, so this is how much we should advance
-    int64_t const step = note_step(speed) >> (slow ? 1 : 0);
-    float const inv_rate = slow ? 0.5f * k_inv_rate : k_inv_rate;
+    int64_t const step = (note_step(speed) << _rate_shift) >> (slow ? 1 : 0);
+    float const inv_rate = (slow ? 0.5f * k_inv_rate : k_inv_rate) * (float)(1 << _rate_shift);
     int64_t const offset = cur_sfx.offset.v;
     int64_t const time = cur_sfx.time.v;
     int64_t next_offset = offset + step;
@@ -666,14 +666,14 @@ int16_t Audio::render_sample(){
 
     for (int chan = 0; chan < 4; ++chan) {
         bool const slow = (_memory->hwState.half_rate & (1 << chan)) != 0;
-        float const inv_rate = slow ? 0.5f * k_inv_rate : k_inv_rate;
+        float const inv_rate = (slow ? 0.5f * k_inv_rate : k_inv_rate) * (float)(1 << _rate_shift);
 
         sfxChannel& channel_state = _audioState._sfxChannels[chan];
 
         // Advance music using the first channel
         if (chan == 0 && _audioState._musicChannel.pattern != -1 && !is_pause)
         {
-            _audioState._musicChannel.offset.v += k_tick_step >> (slow ? 1 : 0);
+            _audioState._musicChannel.offset.v += (k_tick_step << _rate_shift) >> (slow ? 1 : 0);
             _audioState._musicChannel.fade_volume += _audioState._musicChannel.fade_volume_step * inv_rate;
             _audioState._musicChannel.fade_volume = clamp(_audioState._musicChannel.fade_volume, 0.f, 1.f);
 
@@ -834,8 +834,9 @@ int16_t Audio::render_sample(){
         if (_memory->hwState.lowpass & (1 << (chan + 4))) chan_damp1_value = 1.0f;
         if (_memory->hwState.lowpass & (1 << chan)) chan_damp2_value = 1.0f;
 
-        int const r2 = channel_state.reverb_index % 366;
-        int const r4 = channel_state.reverb_index % 732;
+        // reverb delays are 366 and 732 samples at 22050 Hz (same time at the lower rate)
+        int const r2 = channel_state.reverb_index % (366 >> _rate_shift);
+        int const r4 = channel_state.reverb_index % (732 >> _rate_shift);
         if (chan_reverb1_value > 0.0f) 
             value += chan_reverb1_value * channel_state.reverb_2[r2] * 0.5f;
         if (chan_reverb2_value > 0.0f) 

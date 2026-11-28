@@ -1681,6 +1681,25 @@ std::tuple<int, int> Graphics::drawCharacterFromBytes(
 	// Font data is always 8 bytes per character (8 rows of 8 pixels), even if charHeight or charWidth > 8
 	// Rows/Cols beyond 8 should be blank (charHeight > 8 affects line spacing, not glyph size)
 	const int maxFontDataRows = 8;
+
+	// Fast path for plain text (no wide/tall/stripey/inverted/solid background), the common
+	// case: same pixels as the general loop below without its per-pixel divisions and calls
+	if (wFactor == 1 && hFactor == 1 && !invertColors && !solidBg) {
+		const auto &ds = _memory->drawState;
+		const int rows = charHeight < maxFontDataRows ? charHeight : maxFontDataRows;
+		const int cols = charWidth < maxFontDataRows ? charWidth : maxFontDataRows;
+		for (int ry = 0; ry < rows; ry++) {
+			const int py = y + ry;
+			const uint8_t bits = chBytes[ry];
+			if (!bits || py < ds.clip_yb || py >= ds.clip_ye) continue;
+			for (int rx = 0; rx < cols; rx++) {
+				const int px = x + rx;
+				if ((bits & BITMASK(rx)) && px >= ds.clip_xb && px < ds.clip_xe)
+					setPixelNibble(px, py, fgColor, screenBuffer);
+			}
+		}
+		return std::tuple<int, int>(extraCharWidth, extraCharHeight);
+	}
 	
 	for (int relDestY = 0; relDestY < charHeight * hFactor; relDestY++) {
 		for(int relDestX = 0; relDestX < charWidth * wFactor; relDestX++) {

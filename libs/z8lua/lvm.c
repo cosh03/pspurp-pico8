@@ -577,6 +577,95 @@ void luaV_finishOp (lua_State *L) {
 
 //turn off optimizations for this method.
 //OP_FORLOOP doesn't correctly detect wrapping in certain cases if optimization is on and aggressive
+/* Inline PICO-8 builtins.
+   Carts call band/bor/peek/poke/... as functions thousands of times per frame (Dank Tomb's
+   lighting does poke(a,peek(bor(b,peek(a)))) per screen byte); each call costs a full C call
+   frame. When the called value is still the original builtin (same C function pointer), all
+   arguments are numbers and the argument count is the plain one, OP_CALL computes the result
+   directly with the same arithmetic as the builtin. Every other case makes the normal call. */
+static lua_CFunction z8_intr[Z8I_COUNT];
+/* pointer hash -> id+1 (0 = not a builtin); collisions just make that builtin a normal call */
+#define Z8I_HASH(f) ((((size_t)(f)) >> 2) & 63)
+static unsigned char z8_intr_hash[64];
+
+void z8_set_intrinsic (int id, lua_CFunction f) {
+  if (id < 0 || id >= Z8I_COUNT) return;
+  z8_intr[id] = f;
+  if (z8_intr_hash[Z8I_HASH(f)] == 0) z8_intr_hash[Z8I_HASH(f)] = (unsigned char)(id + 1);
+}
+
+/* same truncation as double -> int (and the PSP FastLuaNum): toward zero */
+static inline int z8_trunc (lua_Number x) {
+  int32_t b = x.bits();
+  return b >= 0 ? (int)(b >> 16) : -(int)((uint32_t)(-(int64_t)b) >> 16);
+}
+
+/* returns the number of results (0 or 1), or -1 if the call must be made normally */
+static int z8_intrinsic (lua_State *L, StkId ra, int nargs) {
+  lua_CFunction f = fvalue(ra);
+  int id = z8_intr_hash[Z8I_HASH(f)] - 1;
+  if (id < 0 || z8_intr[id] != f) return -1;
+  if (nargs >= 1 && !ttisnumber(ra + 1)) return -1;
+  if (nargs >= 2 && !ttisnumber(ra + 2)) return -1;
+  switch (id) {
+    case Z8I_BAND: case Z8I_BOR: case Z8I_BXOR: case Z8I_SHL: case Z8I_SHR:
+    case Z8I_MIN: case Z8I_MAX: {
+      if (nargs != 2) return -1;
+      lua_Number x = nvalue(ra + 1), y = nvalue(ra + 2), r;
+      switch (id) {
+        case Z8I_BAND: r = x & y; break;
+        case Z8I_BOR:  r = x | y; break;
+        case Z8I_BXOR: r = x ^ y; break;
+        case Z8I_SHL:  r = x << int(y); break;
+        case Z8I_SHR:  r = x >> int(y); break;
+        case Z8I_MIN:  r = lua_Number::min(x, y); break;
+        default:       r = lua_Number::max(x, y); break;
+      }
+      setnvalue(ra, r);
+      return 1;
+    }
+    case Z8I_FLR: case Z8I_ABS: {
+      if (nargs != 1) return -1;
+      lua_Number x = nvalue(ra + 1);
+      setnvalue(ra, id == Z8I_FLR ? lua_Number::floor(x) : lua_Number::abs(x));
+      return 1;
+    }
+    case Z8I_PEEK: {
+      unsigned char const *p = G(L)->pico8memory;
+      if (nargs != 1 || p == NULL) return -1;
+      lua_Integer a; lua_number2integer(a, nvalue(ra + 1)); /* as lua_tointeger */
+      setnvalue(ra, cast_num((lua_Integer)p[(uint16_t)a]));
+      return 1;
+    }
+    case Z8I_POKE: {
+      unsigned char *p = (unsigned char *)G(L)->pico8memory;
+      if (nargs != 2 || p == NULL) return -1;
+      lua_Integer a; lua_number2integer(a, nvalue(ra + 1));
+      p[(uint16_t)a] = (unsigned char)z8_trunc(nvalue(ra + 2));
+      return 0;
+    }
+  }
+  return -1;
+}
+
+/* Fast paths (as in Lua 5.3): a plain table that has the key needs no call into
+   luaV_gettable/luaV_settable. Anything else (missing key, metatables, non-tables) takes the
+   normal path, so behaviour is unchanged. */
+#ifndef Z8_NO_FASTPATHS
+#define Z8_NO_FASTPATHS 0  /* 1: test builds without the fast paths (results must be equal) */
+#endif
+#define fastget(t,k,ra,slow) { \
+    const TValue *fg_res_; \
+    if (!Z8_NO_FASTPATHS && ttistable(t) && !ttisnil(fg_res_ = luaH_get(hvalue(t), (k)))) \
+      { setobj2s(L, ra, fg_res_); } \
+    else { slow; } }
+
+/* is register 'reg' at instruction 'pc' the local variable _ENV? (debug info) */
+static int is_env_local (const Proto *p, int reg, int pc) {
+  const char *name = luaF_getlocalname(p, reg + 1, pc);
+  return name != NULL && strcmp(name, LUA_ENV) == 0;
+}
+
 #if defined(Z8LUA_WRAPV)
 /* built with -fwrapv: fix32 overflow wraps as the FORLOOP check expects, full optimization is safe
    (O0 made the whole interpreter ~10x slower) */
@@ -643,7 +732,7 @@ void luaV_execute (lua_State *L) {
       )
       vmcase(OP_GETTABUP,
         int b = GETARG_B(i);
-        Protect(luaV_gettable(L, cl->upvals[b]->v, RKC(i), ra));
+        fastget(cl->upvals[b]->v, RKC(i), ra, Protect(luaV_gettable(L, cl->upvals[b]->v, RKC(i), ra)));
         // ATTN: I don't think this is actually what PICO-8 does, but I'm not sure
         // what PICO-8 is actually doing, and this appears to make carts compatible.
         // Essentially the behavior I observed in Ex-Terra was that the _ENV was modified
@@ -665,16 +754,21 @@ void luaV_execute (lua_State *L) {
         }
       )
       vmcase(OP_GETTABLE,
-        Protect(luaV_gettable(L, RB(i), RKC(i), ra));
+        fastget(RB(i), RKC(i), ra, Protect(luaV_gettable(L, RB(i), RKC(i), ra)));
         // When _ENV is overridden (e.g., in a for loop), lookups use OP_GETTABLE instead of OP_GETTABUP
         // We need to check the sandbox fallback here as well
+        // Only when the table is a local named _ENV: for any other table (e.g. t[k] with a
+        // string key k) a missing field must stay nil. Falling back for every table made
+        // t[k] return the global of the same name (Dank Tomb: fw["id"] became the global id).
         if (ttisnil(ra) && ttisstring(RKC(i)) && ttistable(RB(i))) {
           Table *reg = hvalue(&G(L)->l_registry);
           TString *sandboxKey = luaS_newliteral(L, "__PICO8_SANDBOX");
           const TValue *sandbox = luaH_getstr(reg, sandboxKey);
           if (ttistable(sandbox)) {
             const TValue *sandboxRes = luaH_get(hvalue(sandbox), RKC(i));
-            if (!ttisnil(sandboxRes)) {
+            /* debug-info check last: it is the slowest */
+            if (!ttisnil(sandboxRes) &&
+                is_env_local(cl->p, GETARG_B(i), pcRel(ci->u.l.savedpc, cl->p))) {
               setobj2s(L, ra, sandboxRes);
             }
           }
@@ -690,7 +784,16 @@ void luaV_execute (lua_State *L) {
         luaC_barrier(L, uv, ra);
       )
       vmcase(OP_SETTABLE,
-        Protect(luaV_settable(L, ra, RKB(i), RKC(i)));
+        TValue *st_old_;
+        if (!Z8_NO_FASTPATHS && ttistable(ra) &&
+            !ttisnil(st_old_ = cast(TValue *, luaH_get(hvalue(ra), RKB(i))))) {
+          /* existing entry: no metamethod applies (same as luaV_settable) */
+          TValue *st_val_ = RKC(i);
+          setobj2t(L, st_old_, st_val_);
+          invalidateTMcache(hvalue(ra));
+          luaC_barrierback(L, obj2gco(hvalue(ra)), st_val_);
+        }
+        else Protect(luaV_settable(L, ra, RKB(i), RKC(i)));
       )
       vmcase(OP_NEWTABLE,
         int b = GETARG_B(i);
@@ -704,7 +807,7 @@ void luaV_execute (lua_State *L) {
       vmcase(OP_SELF,
         StkId rb = RB(i);
         setobjs2s(L, ra+1, rb);
-        Protect(luaV_gettable(L, rb, RKC(i), ra));
+        fastget(rb, RKC(i), ra, Protect(luaV_gettable(L, rb, RKC(i), ra)));
       )
       vmcase(OP_ADD,
         arith_op(luai_numadd, TM_ADD);
@@ -833,6 +936,19 @@ void luaV_execute (lua_State *L) {
       vmcase(OP_CALL,
         int b = GETARG_B(i);
         int nresults = GETARG_C(i) - 1;
+        int nr;
+        /* b == 0: the arguments end at L->top (set by a call/vararg before, e.g. f(g(x))) */
+        if (!Z8_NO_FASTPATHS && ttislcf(ra) &&
+            (nr = z8_intrinsic(L, ra, b != 0 ? b - 1 : cast_int(L->top - ra) - 1)) >= 0) {
+          /* inline builtin: nr results at ra, adjust like luaD_poscall would */
+          if (nresults < 0) L->top = ra + nr;
+          else {
+            int k;
+            for (k = nr; k < nresults; k++) setnilvalue(ra + k);
+            L->top = ci->top;
+          }
+          break;
+        }
         if (b != 0) L->top = ra+b;  /* else previous instruction set top */
         if (luaD_precall(L, ra, nresults)) {  /* C function? */
           if (nresults >= 0) L->top = ci->top;  /* adjust results */
