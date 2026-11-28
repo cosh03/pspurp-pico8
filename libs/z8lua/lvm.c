@@ -577,7 +577,11 @@ void luaV_finishOp (lua_State *L) {
 
 //turn off optimizations for this method.
 //OP_FORLOOP doesn't correctly detect wrapping in certain cases if optimization is on and aggressive
-#if __clang__
+#if defined(Z8LUA_WRAPV)
+/* built with -fwrapv: fix32 overflow wraps as the FORLOOP check expects, full optimization is safe
+   (O0 made the whole interpreter ~10x slower) */
+void luaV_execute (lua_State *L) {
+#elif __clang__
 [[clang::optnone]]
 void luaV_execute (lua_State *L) {
 #elif __GNUC__
@@ -598,6 +602,9 @@ void luaV_execute (lua_State *L) {
   for (;;) {
     Instruction i = *(ci->u.l.savedpc++);
     StkId ra;
+#ifdef PSP_COUNT_OPS
+    { extern unsigned int psp_lua_ops; psp_lua_ops++; }
+#endif
     if ((L->hookmask & (LUA_MASKLINE | LUA_MASKCOUNT)) &&
         (--L->hookcount == 0 || L->hookmask & LUA_MASKLINE)) {
       Protect(traceexec(L));

@@ -53,6 +53,7 @@ void Audio::resetAudioState() {
         _audioState._sfxChannels[i].last_main_instrument = 0;
         _audioState._sfxChannels[i].last_main_key = 0;
         _audioState._sfxChannels[i].reverb_index = 0;
+        _audioState._sfxChannels[i].idle = 0;
         
         // Reset reverb buffers
         std::memset(_audioState._sfxChannels[i].reverb_2, 0, sizeof(_audioState._sfxChannels[i].reverb_2));
@@ -355,6 +356,38 @@ static float key_to_freq(float key)
     return 440.f * exp2((key - 33.f) / 12.f);
 }
 
+// Notes are integers 0-63 almost everywhere: table instead of exp2 per sample
+static float key_to_freq(int key)
+{
+    static float table[64];
+    static bool ready = false;
+    if (key < 0 || key > 63) return key_to_freq((float)key);
+    if (!ready) {
+        for (int k = 0; k < 64; ++k) table[k] = key_to_freq((float)k);
+        ready = true;
+    }
+    return table[key];
+}
+
+// Output rate and per-sample advance, precomputed (no double math per sample)
+static const float k_inv_rate = 1.0f / 22050.0f;
+// one note lasts 183 * speed samples at 22050 Hz: advance per sample = 1 / (183 * speed) notes
+static int64_t note_step(int speed)
+{
+    static int64_t table[256];
+    static bool ready = false;
+    if (!ready) {
+        table[0] = 0;
+        for (int s = 1; s < 256; ++s) table[s] = (int64_t)(4294967296.0 / (183.0 * s));
+        ready = true;
+    }
+    return table[speed & 255];
+}
+// longer than the longest reverb buffer (732)
+static const int k_idle_samples = 1024;
+// one music tick lasts 183 samples
+static const int64_t k_tick_step = (int64_t)(4294967296.0 / 183.0);
+
 int16_t Audio::getCurrentSfxId(int channel){
     return _audioState._sfxChannels[channel].main_sfx.sfx;
 }
@@ -362,7 +395,7 @@ int16_t Audio::getCurrentSfxId(int channel){
 int Audio::getCurrentNoteNumber(int channel){
     return _audioState._sfxChannels[channel].main_sfx.sfx < 0 
         ? -1
-        : (int)_audioState._sfxChannels[channel].main_sfx.offset;
+        : _audioState._sfxChannels[channel].main_sfx.offset.ipart();
 }
 
 int16_t Audio::getCurrentMusic(){
@@ -374,14 +407,14 @@ int16_t Audio::getMusicPatternCount(){
 }
 
 int16_t Audio::getMusicTickCount(){
-    return (int16_t)_audioState._musicChannel.offset;
+    return (int16_t)_audioState._musicChannel.offset.ipart();
 }
 
 void Audio::update_sfx_state(sfx_state& cur_sfx, z8::synth_param& new_synth, 
                               float freq_factor, float length, bool is_music, 
-                              bool can_loop, bool half_rate, double inv_frames_per_second)
+                              bool can_loop, bool half_rate, bool slow)
 {
-    using std::fabs, std::fmod, std::floor, std::max;
+    using std::fabs, std::max;
 
     if (cur_sfx.sfx == -1) return;
 
@@ -392,23 +425,27 @@ void Audio::update_sfx_state(sfx_state& cur_sfx, z8::synth_param& new_synth,
     // Speed must be 1—255 otherwise the SFX is invalid
     int const speed = max(1, (int)sfx_data.speed);
 
-    double const offset = cur_sfx.offset;
-    double const time = cur_sfx.time;
-
     // PICO-8 exports instruments as 22050 Hz WAV files with 183 samples
     // per speed unit per note, so this is how much we should advance
-    double const offset_per_second = 22050.0 / (183.0 * speed);
-    double const offset_per_frame = offset_per_second * inv_frames_per_second;
-    double next_offset = offset + offset_per_frame;
-    double next_time = time + offset_per_frame;
+    int64_t const step = note_step(speed) >> (slow ? 1 : 0);
+    float const inv_rate = slow ? 0.5f * k_inv_rate : k_inv_rate;
+    int64_t const offset = cur_sfx.offset.v;
+    int64_t const time = cur_sfx.time.v;
+    int64_t next_offset = offset + step;
+    int64_t next_time = time + step;
 
     // Handle SFX loops. From the documentation: "Looping is turned
     // off when the start index >= end index".
-    float const loop_range = float(sfx_data.loopRangeEnd - sfx_data.loopRangeStart);
-    if (loop_range > 0.f && next_offset >= sfx_data.loopRangeEnd && can_loop)
+    int const loop_start = sfx_data.loopRangeStart;
+    int const loop_end = sfx_data.loopRangeEnd;
+    int const loop_range = loop_end - loop_start;
+    if (loop_range > 0 && next_offset >= ((int64_t)loop_end << 32) && can_loop)
     {
-        next_offset = fmod(next_offset - sfx_data.loopRangeStart, loop_range)
-            + sfx_data.loopRangeStart;
+        // fmod(next_offset - start, range) + start
+        int64_t rel = next_offset - ((int64_t)loop_start << 32);
+        int64_t const range = (int64_t)loop_range << 32;
+        while (rel >= range) rel -= range;
+        next_offset = rel + ((int64_t)loop_start << 32);
     }
 
     bool has_end = false;
@@ -420,17 +457,18 @@ void Audio::update_sfx_state(sfx_state& cur_sfx, z8::synth_param& new_synth,
     }
     // in pico 8, strangely, len is not applied to musical sfx except for pattern len calculation
     // it's probably a bug
-    if (!is_music && sfx_data.loopRangeEnd == 0 && sfx_data.loopRangeStart > 0)
+    if (!is_music && loop_end == 0 && loop_start > 0)
     {
         has_end = true;
-        end_time = std::min<float>(end_time, sfx_data.loopRangeStart);
+        end_time = std::min<float>(end_time, loop_start);
     }
     // if there is no loop, we end after the length
-    if (loop_range <= 0.f)
+    if (loop_range <= 0)
     {
         has_end = true;
-        // if not a music sfx, check where is the last note to early stop
-        if (!is_music)
+        // if not a music sfx, check where is the last note to early stop.
+        // The answer can only change the outcome when the time reaches a new note (or at start).
+        if (!is_music && (time == 0 || (next_time >> 32) != (time >> 32)))
         {
             int last_note = 0;
             for (int n = 0; n < 32; ++n)
@@ -444,14 +482,15 @@ void Audio::update_sfx_state(sfx_state& cur_sfx, z8::synth_param& new_synth,
         }
     }
 
-    if (offset < 32)
+    if (offset < ((int64_t)32 << 32))
     {
-        int const note_id = (int)floor(offset);
-        int const next_note_id = (int)floor(next_offset);
+        int const note_id = (int)(offset >> 32);
+        int const next_note_id = (int)(next_offset >> 32);
+        float const frac = cur_sfx.offset.frac();
 
         uint8_t key = sfx_data.notes[note_id].getKey();
         float volume = sfx_data.notes[note_id].getVolume() / 7.f;
-        float freq = key_to_freq(key) * freq_factor;
+        float freq = key_to_freq((int)key) * freq_factor;
 
         if (volume > 0.f)
         {
@@ -464,10 +503,10 @@ void Audio::update_sfx_state(sfx_state& cur_sfx, z8::synth_param& new_synth,
                 break;
             case FX_SLIDE:
             {
-                float t = (float)fmod(offset, 1.0);
+                float t = frac;
                 // From the documentation: "Slide to the next note and volume",
                 // but it's actually _from_ the _prev_ note and volume.
-                freq = lerp(key_to_freq((float)cur_sfx.prev_key), freq, t);
+                freq = lerp(key_to_freq((int)cur_sfx.prev_key), freq, t);
                 if (cur_sfx.prev_vol > 0.f)
                     volume = lerp(cur_sfx.prev_vol, volume, t);
                 break;
@@ -477,18 +516,20 @@ void Audio::update_sfx_state(sfx_state& cur_sfx, z8::synth_param& new_synth,
                 // Triangle wave modulation at 7.5 Hz, depth = half a semitone.
                 // The original code had fabs() wrapping only fmod(), producing
                 // a sawtooth modulation. Correct form: fabs(fmod(...) - 0.5).
-                float t = (float)(fabs(fmod(7.5 * offset / offset_per_second, 1.0) - 0.5) - 0.25);
+                // 7.5 * offset / offset_per_second, offset_per_second = 22050 / (183 * speed)
+                float x = cur_sfx.offset.tofloat() * (7.5f * 183.f * speed / 22050.f);
+                float t = fabs(x - (float)(int)x - 0.5f) - 0.25f;
                 freq = lerp(freq, freq * 1.059463094359f, t);
                 break;
             }
             case FX_DROP:
-                freq *= 1.f - (float)fmod(offset, 1.0);
+                freq *= 1.f - frac;
                 break;
             case FX_FADE_IN:
-                volume *= (float)fmod(offset, 1.0);
+                volume *= frac;
                 break;
             case FX_FADE_OUT:
-                volume *= 1.f - (float)fmod(offset, 1.0);
+                volume *= 1.f - frac;
                 break;
             case FX_ARP_FAST:
             case FX_ARP_SLOW:
@@ -498,9 +539,9 @@ void Audio::update_sfx_state(sfx_state& cur_sfx, z8::synth_param& new_synth,
                 //  7 arpeggio slow  //  Iterate over groups of 4 notes at speed of 8"
                 // "If the SFX speed is <= 8, arpeggio speeds are halved to 2, 4"
                 int const m = (speed <= 8 ? 32 : 16) / (fx == FX_ARP_FAST ? 4 : 8);
-                int const n = (int)(m * 7.5 * offset / offset_per_second);
+                int const n = (int)(cur_sfx.offset.tofloat() * (m * 7.5f * 183.f * speed / 22050.f));
                 int const arp_note = (note_id & ~3) | (n & 3);
-                freq = key_to_freq(sfx_data.notes[arp_note].getKey());
+                freq = key_to_freq((int)sfx_data.notes[arp_note].getKey());
                 break;
             }
             }
@@ -515,7 +556,7 @@ void Audio::update_sfx_state(sfx_state& cur_sfx, z8::synth_param& new_synth,
             new_synth.volume = volume;
             new_synth.is_music = is_music;
 
-            new_synth.phi = new_synth.phi + (float)(freq * inv_frames_per_second);
+            new_synth.phi = new_synth.phi + freq * inv_rate;
         }
 
         if (next_note_id != note_id)
@@ -525,10 +566,11 @@ void Audio::update_sfx_state(sfx_state& cur_sfx, z8::synth_param& new_synth,
         }
     }
 
-    cur_sfx.offset = next_offset;
-    cur_sfx.time = next_time;
+    cur_sfx.offset.v = next_offset;
+    cur_sfx.time.v = next_time;
 
-    if (has_end && next_time >= end_time)
+    // end_time is a whole number of notes: compare integer parts (no float->int64 conversion)
+    if (has_end && (int)(next_time >> 32) >= (int)end_time)
     {
         cur_sfx.sfx = -1;
     }
@@ -591,210 +633,11 @@ void Audio::FillAudioBuffer(void *audioBuffer, size_t offset, size_t size){
     }
 
     for (size_t i = 0; i < size; ++i){
-        int32_t sample = 0;
-        float channel_mix = 0.0f;
-
-        bool is_pause = _memory->drawState.soundPauseState == 1;
-
-        for (int chan = 0; chan < 4; ++chan) {
-            double inv_frames_per_second = ((_memory->hwState.half_rate & (1 << chan)) ? 0.5 : 1.0) / 22050.0;
-
-            sfxChannel& channel_state = _audioState._sfxChannels[chan];
-
-            // Advance music using the first channel
-            if (chan == 0 && _audioState._musicChannel.pattern != -1 && !is_pause)
-            {
-                double const offset_per_second = 22050.0 / 183.0;
-                double const offset_per_frame = offset_per_second * inv_frames_per_second;
-                _audioState._musicChannel.offset += offset_per_frame;
-                _audioState._musicChannel.fade_volume += (float)(_audioState._musicChannel.fade_volume_step * inv_frames_per_second);
-                _audioState._musicChannel.fade_volume = clamp(_audioState._musicChannel.fade_volume, 0.f, 1.f);
-
-                if (_audioState._musicChannel.fade_volume_step < 0 && _audioState._musicChannel.fade_volume <= 0)
-                {
-                    set_music_pattern(-1);
-                }
-                else if (_audioState._musicChannel.offset >= _audioState._musicChannel.length)
-                {
-                    int16_t next_pattern = _audioState._musicChannel.pattern + 1;
-                    int16_t next_count = _audioState._musicChannel.count + 1;
-                    if (_memory->songs[_audioState._musicChannel.pattern].getStop())
-                    {
-                        next_pattern = -1;
-                        next_count = -1;
-                    }
-                    else if (_memory->songs[_audioState._musicChannel.pattern].getLoop())
-                        while (--next_pattern > 0 && !_memory->songs[next_pattern].getStart())
-                            ;
-
-                    _audioState._musicChannel.count = next_count;
-                    set_music_pattern(next_pattern);
-                }
-            }
-
-            // if no sfx is playing and there is a music sfx stored
-            if (channel_state.main_sfx.sfx == -1 && channel_state.sfx_music != -1 && !is_pause)
-            {
-                int const index = channel_state.sfx_music;
-                assert(index >= 0 && index < 64);
-                struct sfx const& sfx_data = _memory->sfx[index];
-
-                // compute offset to start the sfx to
-                bool want_play = true;
-                int const speed = std::max(1, (int)sfx_data.speed);
-                double new_offset = _audioState._musicChannel.offset / speed;
-
-                float const loop_range = (float)(sfx_data.loopRangeEnd - sfx_data.loopRangeStart);
-                if (loop_range > 0.f && channel_state.can_loop)
-                {
-                    if (new_offset > sfx_data.loopRangeStart)
-                        new_offset = std::fmod(new_offset - sfx_data.loopRangeStart, loop_range) + sfx_data.loopRangeStart;
-                }
-                else
-                {
-                    if (new_offset > 32.0)
-                        want_play = false;
-                }
-
-                if (want_play)
-                {
-                    launch_sfx(index, chan, (float)new_offset, 0, true);
-                }
-                channel_state.sfx_music = -1;
-            }
-
-            z8::synth_param& last_synth = channel_state.last_synth;
-            z8::synth_param new_synth;
-            new_synth.phi = last_synth.phi;
-            new_synth.last_advance = last_synth.last_advance;
-            new_synth.last_sample = last_synth.last_sample;
-            float value = 0.0f;
-
-            if (!is_pause)
-            {
-                double main_sfx_base_offset = channel_state.main_sfx.offset;
-                bool half_rate = _memory->hwState.half_rate & (1 << (chan + 4));
-                // update main sfx
-                update_sfx_state(channel_state.main_sfx, new_synth, 1.0f, channel_state.length, 
-                                channel_state.is_music, channel_state.can_loop, half_rate, inv_frames_per_second);
-
-                bool restart_custom = new_synth.instrument != channel_state.last_main_instrument || 
-                                      new_synth.key != channel_state.last_main_key;
-                channel_state.last_main_instrument = new_synth.instrument;
-                channel_state.last_main_key = new_synth.key;
-
-                if (new_synth.volume > 0.0f)
-                {
-                    if (new_synth.custom)
-                    {
-                        // also need to restart if main_sfx loops (new offset is before base offset)
-                        if (channel_state.main_sfx.offset < main_sfx_base_offset) restart_custom = true;
-                        // also need to restart if custom_sfx.sfx == -1 (it has ended) and main_sfx.offset is changing integer
-                        if (channel_state.custom_sfx.sfx == -1 && 
-                            std::floor(main_sfx_base_offset) != std::floor(channel_state.main_sfx.offset)) 
-                            restart_custom = true;
-
-                        if (restart_custom)
-                        {
-                            channel_state.custom_sfx.sfx = new_synth.instrument;
-                            channel_state.custom_sfx.offset = 0.0;
-                            channel_state.custom_sfx.time = 0.0;
-                        }
-                        new_synth.phi = last_synth.phi;
-                        float const freq_base = key_to_freq(24); // C2
-                        float freq_factor = new_synth.freq / freq_base;
-                        float main_sfx_volume = new_synth.volume;
-                        update_sfx_state(channel_state.custom_sfx, new_synth, freq_factor, 0.0f, false, true, half_rate, inv_frames_per_second);
-                        new_synth.volume *= main_sfx_volume;
-                    }
-                    value = get_synth_sample(new_synth);
-                }
-            }
-
-            // detect harsh changes of states, and do a small fade
-            float freq_threshold = std::min(new_synth.freq, last_synth.freq) * 0.01f;
-            if (std::abs(new_synth.volume - last_synth.volume) > 0.1f
-                || std::abs(new_synth.freq - last_synth.freq) > freq_threshold
-                || new_synth.instrument != last_synth.instrument)
-            {
-                if (channel_state.fade <= 0.0f) // avoid continuous fades, it messes with noise algo
-                {
-                    channel_state.fade_synth = last_synth;
-                }
-                channel_state.fade = 1.0f;
-                // reset phi between notes so we don't get very big values that would lose precision
-                new_synth.phi = std::fmod(new_synth.phi, 1.0f);
-            }
-            last_synth = new_synth;
-
-            uint8_t reverb = (last_synth.filters / 24) % 3;
-            uint8_t dampen = (last_synth.filters / 72) % 3;
-            float chan_reverb1_value = reverb == 1 ? 1.0f : 0.0f;
-            float chan_reverb2_value = reverb == 2 ? 1.0f : 0.0f;
-            float chan_damp1_value = dampen == 1 ? 1.0f : 0.0f;
-            float chan_damp2_value = dampen == 2 ? 1.0f : 0.0f;
-
-            if (channel_state.fade > 0.0f)
-            {
-                channel_state.fade_synth.phi = channel_state.fade_synth.phi + 
-                    (float)(channel_state.fade_synth.freq * inv_frames_per_second);
-                float value_fade = get_synth_sample(channel_state.fade_synth);
-                
-                value = lerp(value, value_fade, channel_state.fade);
-
-                // Also mix fade filter values
-                uint8_t fade_reverb = (channel_state.fade_synth.filters / 24) % 3;
-                uint8_t fade_dampen = (channel_state.fade_synth.filters / 72) % 3;
-                chan_reverb1_value = lerp(chan_reverb1_value, fade_reverb == 1 ? 1.0f : 0.0f, channel_state.fade);
-                chan_reverb2_value = lerp(chan_reverb2_value, fade_reverb == 2 ? 1.0f : 0.0f, channel_state.fade);
-                chan_damp1_value = lerp(chan_damp1_value, fade_dampen == 1 ? 1.0f : 0.0f, channel_state.fade);
-                chan_damp2_value = lerp(chan_damp2_value, fade_dampen == 2 ? 1.0f : 0.0f, channel_state.fade);
-
-                channel_state.fade -= (float)(130.0 * inv_frames_per_second);
-            }
-
-            // hw can force fx passes
-            if (_memory->hwState.reverb & (1 << (chan + 4))) chan_reverb1_value = 1.0f;
-            if (_memory->hwState.reverb & (1 << chan)) chan_reverb2_value = 1.0f;
-            if (_memory->hwState.lowpass & (1 << (chan + 4))) chan_damp1_value = 1.0f;
-            if (_memory->hwState.lowpass & (1 << chan)) chan_damp2_value = 1.0f;
-            
-            if (chan_reverb1_value > 0.0f) 
-                value += chan_reverb1_value * channel_state.reverb_2[channel_state.reverb_index % 366] * 0.5f;
-            if (chan_reverb2_value > 0.0f) 
-                value += chan_reverb2_value * channel_state.reverb_4[channel_state.reverb_index % 732] * 0.5f;
-
-            channel_state.reverb_2[channel_state.reverb_index % 366] = value;
-            channel_state.reverb_4[channel_state.reverb_index % 732] = value;
-            ++channel_state.reverb_index;
-
-            float value_damp1 = channel_state.damp1.run(value);
-            if (chan_damp1_value > 0.0f) value = lerp(value, value_damp1, chan_damp1_value);
-
-            float value_damp2 = channel_state.damp2.run(value);
-            if (chan_damp2_value > 0.0f) value = lerp(value, value_damp2, chan_damp2_value);
-
-            int16_t chan_sample = (int16_t)(32767.99f * std::clamp(value, -0.99f, 0.99f));
-
-            // Apply hardware distort
-            if (_memory->hwState.distort & (1 << chan))
-            {
-                chan_sample = chan_sample / 0x1000 * 0x1249;
-            }
-            else if (_memory->hwState.distort & (1 << (chan + 4)))
-            {
-                chan_sample = (chan_sample - (chan_sample < 0 ? 0x1000 : 0)) / 0x1000 * 0x1249;
-            }
-            channel_mix += chan_sample;
-        }
-
-        sample = (int32_t)std::clamp(channel_mix, -32767.9f, 32767.9f);
-
+        int16_t sample = render_sample();
         //buffer is stereo, so just send the mono sample to both channels
         buffer[i] = ((uint32_t)(uint16_t)sample << 16) | ((uint16_t)sample);
     }
 }
-
 
 void Audio::FillMonoAudioBuffer(void *audioBuffer, size_t offset, size_t size){
     if (audioBuffer == nullptr) {
@@ -812,193 +655,231 @@ void Audio::FillMonoAudioBuffer(void *audioBuffer, size_t offset, size_t size){
     }
 
     for (size_t i = 0; i < size; ++i){
-        float channel_mix = 0.0f;
+        buffer[i] = render_sample();
+    }
+}
 
-        bool is_pause = _memory->drawState.soundPauseState == 1;
+int16_t Audio::render_sample(){
+    float channel_mix = 0.0f;
 
-        for (int chan = 0; chan < 4; ++chan) {
-            double inv_frames_per_second = ((_memory->hwState.half_rate & (1 << chan)) ? 0.5 : 1.0) / 22050.0;
+    bool is_pause = _memory->drawState.soundPauseState == 1;
 
-            sfxChannel& channel_state = _audioState._sfxChannels[chan];
+    for (int chan = 0; chan < 4; ++chan) {
+        bool const slow = (_memory->hwState.half_rate & (1 << chan)) != 0;
+        float const inv_rate = slow ? 0.5f * k_inv_rate : k_inv_rate;
 
-            // Advance music using the first channel
-            if (chan == 0 && _audioState._musicChannel.pattern != -1 && !is_pause)
+        sfxChannel& channel_state = _audioState._sfxChannels[chan];
+
+        // Advance music using the first channel
+        if (chan == 0 && _audioState._musicChannel.pattern != -1 && !is_pause)
+        {
+            _audioState._musicChannel.offset.v += k_tick_step >> (slow ? 1 : 0);
+            _audioState._musicChannel.fade_volume += _audioState._musicChannel.fade_volume_step * inv_rate;
+            _audioState._musicChannel.fade_volume = clamp(_audioState._musicChannel.fade_volume, 0.f, 1.f);
+
+            if (_audioState._musicChannel.fade_volume_step < 0 && _audioState._musicChannel.fade_volume <= 0)
             {
-                double const offset_per_second = 22050.0 / 183.0;
-                double const offset_per_frame = offset_per_second * inv_frames_per_second;
-                _audioState._musicChannel.offset += offset_per_frame;
-                _audioState._musicChannel.fade_volume += (float)(_audioState._musicChannel.fade_volume_step * inv_frames_per_second);
-                _audioState._musicChannel.fade_volume = clamp(_audioState._musicChannel.fade_volume, 0.f, 1.f);
-
-                if (_audioState._musicChannel.fade_volume_step < 0 && _audioState._musicChannel.fade_volume <= 0)
-                {
-                    set_music_pattern(-1);
-                }
-                else if (_audioState._musicChannel.offset >= _audioState._musicChannel.length)
-                {
-                    int16_t next_pattern = _audioState._musicChannel.pattern + 1;
-                    int16_t next_count = _audioState._musicChannel.count + 1;
-                    if (_memory->songs[_audioState._musicChannel.pattern].getStop())
-                    {
-                        next_pattern = -1;
-                        next_count = -1;
-                    }
-                    else if (_memory->songs[_audioState._musicChannel.pattern].getLoop())
-                        while (--next_pattern > 0 && !_memory->songs[next_pattern].getStart())
-                            ;
-
-                    _audioState._musicChannel.count = next_count;
-                    set_music_pattern(next_pattern);
-                }
+                set_music_pattern(-1);
             }
-
-            // if no sfx is playing and there is a music sfx stored
-            if (channel_state.main_sfx.sfx == -1 && channel_state.sfx_music != -1 && !is_pause)
+            else if (_audioState._musicChannel.offset.ipart() >= (int)_audioState._musicChannel.length)
             {
-                int const index = channel_state.sfx_music;
-                assert(index >= 0 && index < 64);
-                struct sfx const& sfx_data = _memory->sfx[index];
-
-                bool want_play = true;
-                int const speed = std::max(1, (int)sfx_data.speed);
-                double new_offset = _audioState._musicChannel.offset / speed;
-
-                float const loop_range = (float)(sfx_data.loopRangeEnd - sfx_data.loopRangeStart);
-                if (loop_range > 0.f && channel_state.can_loop)
+                int16_t next_pattern = _audioState._musicChannel.pattern + 1;
+                int16_t next_count = _audioState._musicChannel.count + 1;
+                if (_memory->songs[_audioState._musicChannel.pattern].getStop())
                 {
-                    if (new_offset > sfx_data.loopRangeStart)
-                        new_offset = std::fmod(new_offset - sfx_data.loopRangeStart, loop_range) + sfx_data.loopRangeStart;
+                    next_pattern = -1;
+                    next_count = -1;
                 }
-                else
-                {
-                    if (new_offset > 32.0)
-                        want_play = false;
-                }
+                else if (_memory->songs[_audioState._musicChannel.pattern].getLoop())
+                    while (--next_pattern > 0 && !_memory->songs[next_pattern].getStart())
+                        ;
 
-                if (want_play)
-                {
-                    launch_sfx(index, chan, (float)new_offset, 0, true);
-                }
-                channel_state.sfx_music = -1;
+                _audioState._musicChannel.count = next_count;
+                set_music_pattern(next_pattern);
             }
-
-            z8::synth_param& last_synth = channel_state.last_synth;
-            z8::synth_param new_synth;
-            new_synth.phi = last_synth.phi;
-            new_synth.last_advance = last_synth.last_advance;
-            new_synth.last_sample = last_synth.last_sample;
-            float value = 0.0f;
-
-            if (!is_pause)
-            {
-                double main_sfx_base_offset = channel_state.main_sfx.offset;
-                bool half_rate = _memory->hwState.half_rate & (1 << (chan + 4));
-                update_sfx_state(channel_state.main_sfx, new_synth, 1.0f, channel_state.length, 
-                                channel_state.is_music, channel_state.can_loop, half_rate, inv_frames_per_second);
-
-                bool restart_custom = new_synth.instrument != channel_state.last_main_instrument || 
-                                      new_synth.key != channel_state.last_main_key;
-                channel_state.last_main_instrument = new_synth.instrument;
-                channel_state.last_main_key = new_synth.key;
-
-                if (new_synth.volume > 0.0f)
-                {
-                    if (new_synth.custom)
-                    {
-                        if (channel_state.main_sfx.offset < main_sfx_base_offset) restart_custom = true;
-                        if (channel_state.custom_sfx.sfx == -1 && 
-                            std::floor(main_sfx_base_offset) != std::floor(channel_state.main_sfx.offset)) 
-                            restart_custom = true;
-
-                        if (restart_custom)
-                        {
-                            channel_state.custom_sfx.sfx = new_synth.instrument;
-                            channel_state.custom_sfx.offset = 0.0;
-                            channel_state.custom_sfx.time = 0.0;
-                        }
-                        new_synth.phi = last_synth.phi;
-                        float const freq_base = key_to_freq(24);
-                        float freq_factor = new_synth.freq / freq_base;
-                        float main_sfx_volume = new_synth.volume;
-                        update_sfx_state(channel_state.custom_sfx, new_synth, freq_factor, 0.0f, false, true, half_rate, inv_frames_per_second);
-                        new_synth.volume *= main_sfx_volume;
-                    }
-                    value = get_synth_sample(new_synth);
-                }
-            }
-
-            float freq_threshold = std::min(new_synth.freq, last_synth.freq) * 0.01f;
-            if (std::abs(new_synth.volume - last_synth.volume) > 0.1f
-                || std::abs(new_synth.freq - last_synth.freq) > freq_threshold
-                || new_synth.instrument != last_synth.instrument)
-            {
-                if (channel_state.fade <= 0.0f)
-                {
-                    channel_state.fade_synth = last_synth;
-                }
-                channel_state.fade = 1.0f;
-                new_synth.phi = std::fmod(new_synth.phi, 1.0f);
-            }
-            last_synth = new_synth;
-
-            uint8_t reverb = (last_synth.filters / 24) % 3;
-            uint8_t dampen = (last_synth.filters / 72) % 3;
-            float chan_reverb1_value = reverb == 1 ? 1.0f : 0.0f;
-            float chan_reverb2_value = reverb == 2 ? 1.0f : 0.0f;
-            float chan_damp1_value = dampen == 1 ? 1.0f : 0.0f;
-            float chan_damp2_value = dampen == 2 ? 1.0f : 0.0f;
-
-            if (channel_state.fade > 0.0f)
-            {
-                channel_state.fade_synth.phi = channel_state.fade_synth.phi + 
-                    (float)(channel_state.fade_synth.freq * inv_frames_per_second);
-                float value_fade = get_synth_sample(channel_state.fade_synth);
-                
-                value = lerp(value, value_fade, channel_state.fade);
-
-                uint8_t fade_reverb = (channel_state.fade_synth.filters / 24) % 3;
-                uint8_t fade_dampen = (channel_state.fade_synth.filters / 72) % 3;
-                chan_reverb1_value = lerp(chan_reverb1_value, fade_reverb == 1 ? 1.0f : 0.0f, channel_state.fade);
-                chan_reverb2_value = lerp(chan_reverb2_value, fade_reverb == 2 ? 1.0f : 0.0f, channel_state.fade);
-                chan_damp1_value = lerp(chan_damp1_value, fade_dampen == 1 ? 1.0f : 0.0f, channel_state.fade);
-                chan_damp2_value = lerp(chan_damp2_value, fade_dampen == 2 ? 1.0f : 0.0f, channel_state.fade);
-
-                channel_state.fade -= (float)(130.0 * inv_frames_per_second);
-            }
-
-            if (_memory->hwState.reverb & (1 << (chan + 4))) chan_reverb1_value = 1.0f;
-            if (_memory->hwState.reverb & (1 << chan)) chan_reverb2_value = 1.0f;
-            if (_memory->hwState.lowpass & (1 << (chan + 4))) chan_damp1_value = 1.0f;
-            if (_memory->hwState.lowpass & (1 << chan)) chan_damp2_value = 1.0f;
-            
-            if (chan_reverb1_value > 0.0f) 
-                value += chan_reverb1_value * channel_state.reverb_2[channel_state.reverb_index % 366] * 0.5f;
-            if (chan_reverb2_value > 0.0f) 
-                value += chan_reverb2_value * channel_state.reverb_4[channel_state.reverb_index % 732] * 0.5f;
-
-            channel_state.reverb_2[channel_state.reverb_index % 366] = value;
-            channel_state.reverb_4[channel_state.reverb_index % 732] = value;
-            ++channel_state.reverb_index;
-
-            float value_damp1 = channel_state.damp1.run(value);
-            if (chan_damp1_value > 0.0f) value = lerp(value, value_damp1, chan_damp1_value);
-
-            float value_damp2 = channel_state.damp2.run(value);
-            if (chan_damp2_value > 0.0f) value = lerp(value, value_damp2, chan_damp2_value);
-
-            int16_t chan_sample = (int16_t)(32767.99f * std::clamp(value, -0.99f, 0.99f));
-
-            if (_memory->hwState.distort & (1 << chan))
-            {
-                chan_sample = chan_sample / 0x1000 * 0x1249;
-            }
-            else if (_memory->hwState.distort & (1 << (chan + 4)))
-            {
-                chan_sample = (chan_sample - (chan_sample < 0 ? 0x1000 : 0)) / 0x1000 * 0x1249;
-            }
-            channel_mix += chan_sample;
         }
 
-        buffer[i] = (int16_t)std::clamp(channel_mix, -32767.9f, 32767.9f);
+        // if no sfx is playing and there is a music sfx stored
+        if (channel_state.main_sfx.sfx == -1 && channel_state.sfx_music != -1 && !is_pause)
+        {
+            int const index = channel_state.sfx_music;
+            assert(index >= 0 && index < 64);
+            struct sfx const& sfx_data = _memory->sfx[index];
+
+            // compute offset to start the sfx to
+            bool want_play = true;
+            int const speed = std::max(1, (int)sfx_data.speed);
+            int64_t new_offset = _audioState._musicChannel.offset.v / speed;
+
+            int const loop_range = sfx_data.loopRangeEnd - sfx_data.loopRangeStart;
+            if (loop_range > 0 && channel_state.can_loop)
+            {
+                int64_t const start = (int64_t)sfx_data.loopRangeStart << 32;
+                if (new_offset > start)
+                    new_offset = (new_offset - start) % ((int64_t)loop_range << 32) + start;
+            }
+            else
+            {
+                if (new_offset > ((int64_t)32 << 32))
+                    want_play = false;
+            }
+
+            if (want_play)
+            {
+                launch_sfx(index, chan, 0, 0, true);
+                channel_state.main_sfx.offset.v = new_offset;
+            }
+            channel_state.sfx_music = -1;
+        }
+
+        // A channel that has been silent long enough (see below) outputs exactly 0 until a new sfx
+        // starts: skip its synth, reverb and filters
+        if (channel_state.main_sfx.sfx == -1 && channel_state.fade <= 0.0f &&
+            channel_state.idle >= k_idle_samples)
+            continue;
+
+        z8::synth_param& last_synth = channel_state.last_synth;
+        z8::synth_param new_synth;
+        new_synth.phi = last_synth.phi;
+        new_synth.last_advance = last_synth.last_advance;
+        new_synth.last_sample = last_synth.last_sample;
+        float value = 0.0f;
+
+        if (!is_pause)
+        {
+            int64_t const main_sfx_base_offset = channel_state.main_sfx.offset.v;
+            bool half_rate = _memory->hwState.half_rate & (1 << (chan + 4));
+            // update main sfx
+            update_sfx_state(channel_state.main_sfx, new_synth, 1.0f, channel_state.length, 
+                            channel_state.is_music, channel_state.can_loop, half_rate, slow);
+
+            bool restart_custom = new_synth.instrument != channel_state.last_main_instrument || 
+                                  new_synth.key != channel_state.last_main_key;
+            channel_state.last_main_instrument = new_synth.instrument;
+            channel_state.last_main_key = new_synth.key;
+
+            if (new_synth.volume > 0.0f)
+            {
+                if (new_synth.custom)
+                {
+                    // also need to restart if main_sfx loops (new offset is before base offset)
+                    if (channel_state.main_sfx.offset.v < main_sfx_base_offset) restart_custom = true;
+                    // also need to restart if custom_sfx.sfx == -1 (it has ended) and main_sfx.offset is changing integer
+                    if (channel_state.custom_sfx.sfx == -1 && 
+                        (main_sfx_base_offset >> 32) != (channel_state.main_sfx.offset.v >> 32))
+                        restart_custom = true;
+
+                    if (restart_custom)
+                    {
+                        channel_state.custom_sfx.sfx = new_synth.instrument;
+                        channel_state.custom_sfx.offset = 0;
+                        channel_state.custom_sfx.time = 0;
+                    }
+                    new_synth.phi = last_synth.phi;
+                    float const freq_base = key_to_freq(24); // C2
+                    float freq_factor = new_synth.freq / freq_base;
+                    float main_sfx_volume = new_synth.volume;
+                    update_sfx_state(channel_state.custom_sfx, new_synth, freq_factor, 0.0f, false, true, half_rate, slow);
+                    new_synth.volume *= main_sfx_volume;
+                }
+                value = get_synth_sample(new_synth);
+            }
+        }
+
+        // detect harsh changes of states, and do a small fade
+        float freq_threshold = std::min(new_synth.freq, last_synth.freq) * 0.01f;
+        if (std::abs(new_synth.volume - last_synth.volume) > 0.1f
+            || std::abs(new_synth.freq - last_synth.freq) > freq_threshold
+            || new_synth.instrument != last_synth.instrument)
+        {
+            if (channel_state.fade <= 0.0f) // avoid continuous fades, it messes with noise algo
+            {
+                channel_state.fade_synth = last_synth;
+            }
+            channel_state.fade = 1.0f;
+            // reset phi between notes so we don't get very big values that would lose precision
+            new_synth.phi = std::fmod(new_synth.phi, 1.0f);
+        }
+        last_synth = new_synth;
+
+        uint8_t reverb = (last_synth.filters / 24) % 3;
+        uint8_t dampen = (last_synth.filters / 72) % 3;
+        float chan_reverb1_value = reverb == 1 ? 1.0f : 0.0f;
+        float chan_reverb2_value = reverb == 2 ? 1.0f : 0.0f;
+        float chan_damp1_value = dampen == 1 ? 1.0f : 0.0f;
+        float chan_damp2_value = dampen == 2 ? 1.0f : 0.0f;
+
+        if (channel_state.fade > 0.0f)
+        {
+            channel_state.fade_synth.phi = channel_state.fade_synth.phi + 
+                channel_state.fade_synth.freq * inv_rate;
+            float value_fade = get_synth_sample(channel_state.fade_synth);
+            
+            value = lerp(value, value_fade, channel_state.fade);
+
+            // Also mix fade filter values
+            uint8_t fade_reverb = (channel_state.fade_synth.filters / 24) % 3;
+            uint8_t fade_dampen = (channel_state.fade_synth.filters / 72) % 3;
+            chan_reverb1_value = lerp(chan_reverb1_value, fade_reverb == 1 ? 1.0f : 0.0f, channel_state.fade);
+            chan_reverb2_value = lerp(chan_reverb2_value, fade_reverb == 2 ? 1.0f : 0.0f, channel_state.fade);
+            chan_damp1_value = lerp(chan_damp1_value, fade_dampen == 1 ? 1.0f : 0.0f, channel_state.fade);
+            chan_damp2_value = lerp(chan_damp2_value, fade_dampen == 2 ? 1.0f : 0.0f, channel_state.fade);
+
+            channel_state.fade -= 130.0f * inv_rate;
+        }
+
+        // hw can force fx passes
+        if (_memory->hwState.reverb & (1 << (chan + 4))) chan_reverb1_value = 1.0f;
+        if (_memory->hwState.reverb & (1 << chan)) chan_reverb2_value = 1.0f;
+        if (_memory->hwState.lowpass & (1 << (chan + 4))) chan_damp1_value = 1.0f;
+        if (_memory->hwState.lowpass & (1 << chan)) chan_damp2_value = 1.0f;
+
+        int const r2 = channel_state.reverb_index % 366;
+        int const r4 = channel_state.reverb_index % 732;
+        if (chan_reverb1_value > 0.0f) 
+            value += chan_reverb1_value * channel_state.reverb_2[r2] * 0.5f;
+        if (chan_reverb2_value > 0.0f) 
+            value += chan_reverb2_value * channel_state.reverb_4[r4] * 0.5f;
+
+        channel_state.reverb_2[r2] = value;
+        channel_state.reverb_4[r4] = value;
+        // wraps at a common multiple of both lengths, so the int never overflows
+        if (++channel_state.reverb_index >= 732 * 100) channel_state.reverb_index = 0;
+
+        float const value_in = value;
+        float value_damp1 = channel_state.damp1.run(value);
+        if (chan_damp1_value > 0.0f) value = lerp(value, value_damp1, chan_damp1_value);
+
+        float value_damp2 = channel_state.damp2.run(value);
+        if (chan_damp2_value > 0.0f) value = lerp(value, value_damp2, chan_damp2_value);
+
+        // Silence detection: once the input has been 0 for longer than the reverb buffers (so they
+        // hold only zeros) and the filters have decayed, the channel's output stays 0.
+        if (value_in == 0.0f && std::abs(value) < 1e-5f && channel_state.main_sfx.sfx == -1) {
+            if (++channel_state.idle == k_idle_samples) {
+                channel_state.damp1.linput = channel_state.damp1.llinput = 0;
+                channel_state.damp1.loutput = channel_state.damp1.lloutput = 0;
+                channel_state.damp2.linput = channel_state.damp2.llinput = 0;
+                channel_state.damp2.loutput = channel_state.damp2.lloutput = 0;
+                value = 0.0f;
+            }
+        } else {
+            channel_state.idle = 0;
+        }
+
+        int16_t chan_sample = (int16_t)(32767.99f * std::clamp(value, -0.99f, 0.99f));
+
+        // Apply hardware distort
+        if (_memory->hwState.distort & (1 << chan))
+        {
+            chan_sample = chan_sample / 0x1000 * 0x1249;
+        }
+        else if (_memory->hwState.distort & (1 << (chan + 4)))
+        {
+            chan_sample = (chan_sample - (chan_sample < 0 ? 0x1000 : 0)) / 0x1000 * 0x1249;
+        }
+        channel_mix += chan_sample;
     }
+
+    return (int16_t)std::clamp(channel_mix, -32767.9f, 32767.9f);
 }

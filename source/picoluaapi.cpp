@@ -13,6 +13,35 @@ using namespace std;
 #include "printHelper.h"
 #include "emojiconversion.h"
 
+#ifdef __PSP__
+// lua_tonumber returns a fix32. Assigning it to an int goes through fix32's implicit double
+// conversion, which is soft-float on the PSP (several per API call: pset, spr, rectfill...).
+// This wrapper converts directly, with the same result (truncation toward zero).
+namespace {
+struct FastLuaNum {
+    z8::fix32 v;
+    static int trunc(z8::fix32 f) {
+        int32_t b = f.bits();
+        return b >= 0 ? (int)(b >> 16) : -(int)((uint32_t)(-(int64_t)b) >> 16);
+    }
+    operator z8::fix32() const { return v; }
+    operator double() const { return (double)v; }
+    operator float() const { return (float)v.bits() * (1.0f / 65536.0f); }
+    operator bool() const { return v.bits() != 0; }
+    operator signed char() const { return (signed char)trunc(v); }
+    operator unsigned char() const { return (unsigned char)trunc(v); }
+    operator short() const { return (short)trunc(v); }
+    operator unsigned short() const { return (unsigned short)trunc(v); }
+    operator int() const { return trunc(v); }
+    operator unsigned int() const { return (unsigned int)trunc(v); }
+    operator long() const { return trunc(v); }
+    operator unsigned long() const { return (unsigned long)trunc(v); }
+};
+}
+#undef lua_tonumber
+#define lua_tonumber(L,i) (FastLuaNum{lua_tonumberx(L,(i),NULL)})
+#endif
+
 //extern "C" {
   #include <lua.h>
   #include <lualib.h>
@@ -372,7 +401,9 @@ int print(lua_State *L){
         len = 10;
     }
 
-    std::string str = std::string(charArray, len);
+    // reused buffer: no heap allocation per print() call once it is big enough
+    static std::string str;
+    str.assign(charArray, len);
 
     if (numArgs < 2) {
         newx = print(str);

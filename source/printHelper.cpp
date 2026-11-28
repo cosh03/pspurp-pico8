@@ -75,7 +75,7 @@ int pow2(int power){
     return 0;
 }
 
-int print(std::string str) {
+int print(const std::string& str) {
     //todo: default is not 0,0?
     int x = _ph_mem->drawState.text_x;
     int y = _ph_mem->drawState.text_y;
@@ -123,11 +123,11 @@ int print(std::string str) {
 	return result;
 }
 
-int print(std::string str, int x, int y) {
+int print(const std::string& str, int x, int y) {
 	return print(str, x, y, _ph_mem->drawState.color);
 }
 
-int print(std::string str, int x, int y, uint8_t c) {
+int print(const std::string& str, int x, int y, uint8_t c) {
 	_ph_graphics->color(c);
 
 	_ph_mem->drawState.text_x = x;

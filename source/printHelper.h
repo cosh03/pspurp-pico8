@@ -9,8 +9,8 @@
 
 void initPrintHelper(PicoRam* memory, Graphics* graphics, Vm* vm, Audio* audio);
 
-int print(std::string str);
+int print(const std::string& str);
 
-int print(std::string str, int x, int y);
+int print(const std::string& str, int x, int y);
 
-int print(std::string str, int x, int y, uint8_t c);
+int print(const std::string& str, int x, int y, uint8_t c);

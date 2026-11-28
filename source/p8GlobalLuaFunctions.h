@@ -460,7 +460,8 @@ local picofuncnames = {
     -- fake-08 internal
     __ispaused = 1, __resetcart = 1, __loaddefaultcart = 1, __loadsettingscart = 1,
     __listcarts = 1, __listdirs = 1, __cd = 1, __pwd = 1,
-    __getbioserror = 1, __getsetting = 1, __setsetting = 1, __loadlabel = 1
+    __getbioserror = 1, __getsetting = 1, __setsetting = 1, __loadlabel = 1,
+    __f08_skipdraw = 1
  }
  return picofuncnames[funcname] == 1
 end
@@ -547,7 +548,11 @@ function __z8_run_cart(cart_code)
                     if (_update) _update()
                 end
                 if _draw then
-                    _draw()
+                    -- like PICO-8: a 60 fps cart that cannot keep up keeps updating every
+                    -- frame but draws only every other frame (host decides, if it can)
+                    if not (_update60 and __f08_skipdraw and __f08_skipdraw()) then
+                        _draw()
+                    end
                     flip()
                 else
                     yield()

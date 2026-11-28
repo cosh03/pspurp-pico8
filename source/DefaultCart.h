@@ -6,6 +6,18 @@
 #define VER_STR "v0.0.0.0"
 #endif
 
+// per-platform labels shown by the cart loader (platform Makefiles may override)
+#if defined(__PSP__)
+#define F08_SELECTBTN "circle"
+#define F08_EXITBTN "home (or l+r+start)"
+#endif
+#ifndef F08_SELECTBTN
+#define F08_SELECTBTN "a"
+#endif
+#ifndef F08_EXITBTN
+#define F08_EXITBTN "l + r"
+#endif
+
 //from PicoLove api.lua
 //this shouldn't really count as the bios
 //this is the cart loader cart
@@ -18,10 +30,10 @@ __lua__
 
 --start customizable per platform
 cartpath = "sdmc:/p8carts/"
-selectbtn = "a"
+selectbtn = ")#" F08_SELECTBTN R"#("
 pausebtn = "start"
 versionstr = ")#" VER_STR  R"#("
-exitbtn = "l + r"
+exitbtn = ")#" F08_EXITBTN R"#("
 sizebtn = "select to cycle screen sizes"
 --end customizable per platform
 

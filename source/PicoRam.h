@@ -125,6 +125,22 @@ struct sfx {
     };
 };
 
+// Playback position (in notes or music ticks) as 32.32 fixed point. It is advanced once per
+// output sample per channel; with doubles that was soft-float math on FPUs without double support
+// (PSP), and float would drift. Fixed point accumulates exactly and only needs integer adds.
+struct p8pos {
+    int64_t v = 0;
+    p8pos() = default;
+    p8pos(int i) : v((int64_t)i * 4294967296LL) {}
+    p8pos(double d) : v((int64_t)(d * 4294967296.0)) {}
+    static p8pos frombits(int64_t b) { p8pos p; p.v = b; return p; }
+    // floor (positions are >= 0 while playing)
+    int ipart() const { return (int)(v >> 32); }
+    // fractional part, 24 bit precision
+    float frac() const { return (float)(int32_t)((uint32_t)v >> 8) * (1.0f / 16777216.0f); }
+    float tofloat() const { return (float)ipart() + frac(); }
+};
+
 // Audio states: music channel
 struct musicChannel {
     int16_t count = -1;
@@ -134,15 +150,15 @@ struct musicChannel {
     float volume_sfx = 0.5f;
     float fade_volume = 0.f;
     float fade_volume_step = 0.f;
-    double offset = -1;
+    p8pos offset = -1;
     float length = 0;
 };
 
 // SFX playback state
 struct sfx_state {
     int16_t sfx = -1;
-    double offset = 0;
-    double time = 0;
+    p8pos offset = 0;
+    p8pos time = 0;
     int8_t prev_key = 0;
     float prev_vol = 0;
 };
@@ -164,6 +180,8 @@ struct sfxChannel {
     uint8_t last_main_key = 0;
 
     int reverb_index = 0;
+    // consecutive samples this channel produced silence (see Audio::render_sample)
+    int idle = 0;
     float reverb_2[366] = {};
     float reverb_4[732] = {};
 

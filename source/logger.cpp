@@ -6,7 +6,12 @@
 
 #define LOGGER_ENABLED true
 
+#ifdef __PSP__
+// stdout is the slow debug tty on the PSP
+#define PRINT_TO_CONSOLE false
+#else
 #define PRINT_TO_CONSOLE true
+#endif
 
 FILE * m_file = nullptr;
 bool m_enabled = false;
@@ -16,7 +21,12 @@ void Logger_Initialize(const char* pathPrefix)
     #if LOGGER_ENABLED
     std::string buf(pathPrefix);
     buf.append("pico.log");
+    #ifdef __PSP__
+    // a stream of its own: other code reopening/closing stderr must not close the log
+    m_file = fopen(buf.c_str(), "w");
+    #else
     m_file = freopen(buf.c_str(), "w", stderr);
+    #endif
     m_enabled = true;
     #endif
 }

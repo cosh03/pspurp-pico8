@@ -12,6 +12,10 @@
 #include <ctime>
 
 #include "vm.h"
+#ifdef __PSP__
+void* psp_lua_alloc(void* ud, void* ptr, size_t osize, size_t nsize);
+int psp_lua_skipdraw(lua_State* L);
+#endif
 #include "graphics.h"
 #include "fontdata.h"
 #include "cart.h"
@@ -48,6 +52,9 @@ bool _initializeLuaState(lua_State* luaState) {
     //system
     //must be registered before loading globals for pause menu to work
     lua_register(luaState, "__listcarts", listcarts);
+#ifdef __PSP__
+    lua_register(luaState, "__f08_skipdraw", psp_lua_skipdraw);
+#endif
     lua_register(luaState, "__listdirs", listdirs);
     lua_register(luaState, "__cd", cd);
     lua_register(luaState, "__pwd", pwd);
@@ -297,7 +304,18 @@ Vm::Vm(
     //reset audio
     _audio->resetAudioState();
 
+#ifdef __PSP__
+    // size-class allocator, see platform/psp/source/psp_lua_alloc.cpp
+    _luaState = lua_newstate(psp_lua_alloc, nullptr);
+#ifdef PSP_GC_GEN
+    lua_gc(_luaState, LUA_GCGEN, 0);
+#endif
+#ifdef PSP_GC_PAUSE
+    lua_gc(_luaState, LUA_GCSETPAUSE, PSP_GC_PAUSE);
+#endif
+#else
     _luaState = luaL_newstate();
+#endif
     lua_atpanic(_luaState, panic_hook);
 
     lua_setpico8memory(_luaState, (uint8_t *)&_memory->data);

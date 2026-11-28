@@ -33,9 +33,11 @@ void Input::SetState(uint8_t kdown, uint8_t kheld){
 
     uint8_t repeatInterval = _memory->hwState.btnpRepeatInterval == 0 
         ? 4 
-        : _memory->hwState.btnpRepeatDelay;
+        : _memory->hwState.btnpRepeatInterval;
 
-    for (int i = 0; i < 7; i ++) {
+    // buttons 0-5 only: auto-repeat on the pause button (6) re-toggled the pause menu while
+    // Start was held longer than 15 frames
+    for (int i = 0; i < 6; i ++) {
         bool down = BITMASK(i) & kheld;
 
         _framesHeld[i] = down ? _framesHeld[i] + 1 : 0;
