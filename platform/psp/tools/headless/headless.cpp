@@ -35,6 +35,7 @@ int main(int argc, char** argv) {
         }
         host->stubInput(held & ~prev, held);
         prev = held;
+        if (getenv("HL_TRACE")) fprintf(stderr, "-- frame %d\n", f);
         vm->Step();
         audio->FillMonoAudioBuffer(abuf, 0, 368);
         // FNV-1a over the screen (0x6000-0x7fff) and the audio block

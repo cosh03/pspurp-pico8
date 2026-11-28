@@ -1344,6 +1344,10 @@ int srand(lua_State *L) {
 }
 
 int _update_buttons(lua_State *L) {
+    // optional argument: cart frames per 30 fps frame (2 for _update60), scales btnp's repeat
+    if (lua_gettop(L) >= 1 && lua_isnumber(L, 1)) {
+        _vmForLuaApi->setButtonRepeatScale((int)lua_tonumber(L, 1));
+    }
     _vmForLuaApi->update_buttons();
     
     return 0;

@@ -540,12 +540,15 @@ function __z8_run_cart(cart_code)
         if (_init) _init()
         if _update or _update60 or _draw then
             while true do
+                -- buttons are read exactly once per cart frame (here); the end of the
+                -- frame is a plain yield, not flip(), which would read them a second time
+                -- (that doubled btnp's repeat counter and dropped repeats)
                 if _update60 then
-                    _update_buttons()
+                    _update_buttons(2) -- 2: repeat delays are in 30 fps frames
                     _update60()
                 else
                     yield() -- yield each other frame for 30fps
-                    _update_buttons()
+                    _update_buttons(1)
                     if (_update) _update()
                 end
                 if _draw then
@@ -554,7 +557,7 @@ function __z8_run_cart(cart_code)
                     if not (_update60 and __f08_skipdraw and __f08_skipdraw()) then
                         _draw()
                     end
-                    flip()
+                    yield()
                 else
                     yield()
                 end

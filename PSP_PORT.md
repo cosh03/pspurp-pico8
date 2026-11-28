@@ -186,11 +186,34 @@ Tools: `tools/headless/` (native runner with stub host, fixed RNG seed, frame ha
 `tools/roomtest.sh` (emulator: walk out of the first room), `tools/audiocmp/` (F08_RATESHIFT=1
 compares the 11 kHz synth). callgrind (valgrind) is installed on moonfall.
 
+## Round 3 (2026-11-29): hardware test 2 + button repeat bug
+
+Hardware test 2 (`hwtest-pico8/pico-hw2.log`): Dank Tomb at 60 ticks/s, 26-33 drawn fps, busy
+99%, audio 12-16% (11 kHz); `_draw`+update 25-35 ms, update alone ~3 ms. Underruns kept growing
+in play (46 -> 296).
+
+**Buttons "click several times".** The cart glue called `_update_buttons()` before
+`_update60()` and again through `flip()` at the end of the frame: two scans per frame, so btnp's
+held-frame counter ran at double speed (repeat after 7.5 instead of 15 frames) and the second scan
+overwrote repeats flagged by the first (then no repeats at all). Upstream bug (30 fps carts were
+affected the same way). Fix: the glue ends a frame with a plain `yield()` (a cart's own `flip()`
+still reads the buttons), `_update_buttons(n)` passes the frames per 30 fps frame and the repeat
+delays are scaled by it (PICO-8's delays are in 30 fps frames), and the repeat formula is
+`held >= delay && (held - delay) % interval == 0`. Measured (emulator, `tests/btntest.p8` and
+`btn30.p8`): tap -> 1 press, 0.35 s hold -> 1 press, long hold -> first repeat after 0.5 s, then
+every 8 ticks at 60 fps / every 4 frames at 30 fps.
+
+**Audio gaps.** The main loop held the audio lock for the whole `Vm::Step` (35-60 ms on the PSP,
+~0.5 s on room loads), so the mixer stalled. Now `Audio::api_sfx`, `api_music` and
+`resetAudioState` take the lock themselves (`AudioLock`, hooks set by the platform); the mixer
+takes it around each fill. Emulator: 0 underruns through cart load and room changes (was 13-15).
+
 ## Upstream-worthy fixes in shared code
 - `hostCommonFunctions.cpp`: settings/cartdata files were opened with `freopen(..., stderr)`, which
   closes the logger's stream (it is also stderr); later log writes went to a closed FILE. Now
   `fopen`. The PSP logger also opens its own stream.
 - `lvm.c`: the OP_GETTABLE sandbox fallback broke `t[k]` for every table (see round 2).
+- Buttons read twice per frame (glue + flip) -> wrong btnp repeat (see round 3).
 - `Input.cpp`: btnp auto-repeat applied to the pause button (holding Start >15 frames re-toggled
   the menu); the repeat interval read the delay register.
 - `-fwrapv` instead of `optimize("O0")` (see above); `print()` allocations.

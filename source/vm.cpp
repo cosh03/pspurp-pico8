@@ -1212,6 +1212,10 @@ void Vm::api_srand(fix32 seed)
     }
 }
 
+void Vm::setButtonRepeatScale(int scale) {
+    _input->SetRepeatScale(scale);
+}
+
 void Vm::update_buttons() {
     //get button states from hardware
     auto inputState = _host->scanInput();

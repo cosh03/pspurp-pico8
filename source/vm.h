@@ -139,6 +139,7 @@ class Vm {
     void api_srand(fix32 seed);
 
     void update_buttons();
+    void setButtonRepeatScale(int scale);
 
     // void vm_flip();
     void vm_run();

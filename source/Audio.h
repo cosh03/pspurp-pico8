@@ -87,6 +87,17 @@ enum
 };
 
 
+// Platforms that mix on another thread install a lock here; the cart-side entry points that
+// change the playback state (sfx, music, reset) take it, the mixer takes it around FillAudioBuffer.
+struct AudioLockHooks {
+    static void (*lock)();
+    static void (*unlock)();
+};
+struct AudioLock {
+    AudioLock() { if (AudioLockHooks::lock) AudioLockHooks::lock(); }
+    ~AudioLock() { if (AudioLockHooks::unlock) AudioLockHooks::unlock(); }
+};
+
 class Audio {
     PicoRam* _memory;
     audioState_t _audioState;

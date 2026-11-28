@@ -23,24 +23,30 @@ void Input::SetState(uint8_t kdown, uint8_t kheld){
     //memory only stores buttons 0-5, not 6 or 7
     _memory->hwState.buttonStates[0] = kheld & 0x3F;
 
-    uint8_t repeatDelay = _memory->hwState.btnpRepeatDelay == 0 
+    int repeatDelay = _memory->hwState.btnpRepeatDelay == 0 
         ? 15 
         : _memory->hwState.btnpRepeatDelay;
 
     if (repeatDelay == 255){
+        // no repeat; still track held frames so a later delay change starts cleanly
+        for (int i = 0; i < 6; i++) _framesHeld[i] = (BITMASK(i) & kheld) ? _framesHeld[i] + 1 : 0;
         return;
     }
 
-    uint8_t repeatInterval = _memory->hwState.btnpRepeatInterval == 0 
+    int repeatInterval = _memory->hwState.btnpRepeatInterval == 0 
         ? 4 
         : _memory->hwState.btnpRepeatInterval;
+
+    // PICO-8 counts these in 30 fps frames; _update60 carts see twice as many frames
+    repeatDelay *= _repeatScale;
+    repeatInterval *= _repeatScale;
 
     // buttons 0-5 only: auto-repeat on the pause button (6) re-toggled the pause menu while
     // Start was held longer than 15 frames
     for (int i = 0; i < 6; i ++) {
         bool down = BITMASK(i) & kheld;
 
-        _framesHeld[i] = down ? _framesHeld[i] + 1 : 0;
+        _framesHeld[i] = down ? (_framesHeld[i] < 60000 ? _framesHeld[i] + 1 : _framesHeld[i]) : 0;
 
         //update kdown to be true if held for 15 frames, then every 4th after that.
         //from wiki:
@@ -49,9 +55,9 @@ void Input::SetState(uint8_t kdown, uint8_t kheld){
         //again every four frames after that. The frame counter resets when the 
         //player releases the button. 
 
-        bool repeatPressed = 
-            (_framesHeld[i] == repeatDelay) ||
-            (_framesHeld[i] / repeatDelay >= 1 && _framesHeld[i] % repeatInterval == 0);
+        // first repeat when held for repeatDelay frames, then every repeatInterval frames
+        bool repeatPressed = _framesHeld[i] >= repeatDelay &&
+            (_framesHeld[i] - repeatDelay) % repeatInterval == 0;
 
         if (repeatPressed) {
             _currentKDown = _currentKDown | BITMASK(i);

@@ -118,16 +118,16 @@ int main(int argc, char* argv[]) {
 #endif
 	Vm* vm = new Vm(host, memory, nullptr, nullptr, audio);
 
+	AudioLockHooks::lock = psp_audio_lock;
+	AudioLockHooks::unlock = psp_audio_unlock;
 	host->setUpPaletteColors();
 	host->oneTimeSetup(audio);
 	host->setTargetFps(60);
 	vm->SetCartList(host->listcarts());
 
-	psp_audio_lock();
 	if (direct) vm->LoadCart(cart, true);
 	else vm->LoadBiosCart();
 	vm->vm_run();
-	psp_audio_unlock();
 
 	bool cart_started = direct && vm->CurrentCartFilename() != DEFAULT_CART;
 	uint64_t stat_t0 = sceKernelGetSystemTimeWide();
@@ -143,12 +143,12 @@ int main(int argc, char* argv[]) {
 		uint64_t t0 = sceKernelGetSystemTimeWide();
 
 		// Audio state (sfx/music) is changed by the cart; the mixer thread must not run meanwhile
-		psp_audio_lock();
+		// No audio lock around the whole step (it took 35-60 ms on the PSP and starved the
+		// mixer): sfx()/music()/reset take the lock themselves (AudioLock in Audio.cpp)
 		psp_tick_drew = -1;
 		uint32_t step0 = sceKernelGetSystemTimeLow();
 		vm->Step();
 		uint32_t step_us = sceKernelGetSystemTimeLow() - step0;
-		psp_audio_unlock();
 		// cost of a frame with and without _draw (60 fps carts); audio preemption included
 		if (psp_tick_drew == 1) { upd_draw_us += step_us; upd_draw_n++; }
 		else if (psp_tick_drew == 0) { upd_only_us += step_us; upd_only_n++; }

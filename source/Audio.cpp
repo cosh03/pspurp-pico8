@@ -15,6 +15,9 @@
 //playback implementation based on zepto8's
 //https://github.com/samhocevar/zepto8/blob/master/src/pico8/sfx.cpp
 
+void (*AudioLockHooks::lock)() = nullptr;
+void (*AudioLockHooks::unlock)() = nullptr;
+
 Audio::Audio(PicoRam* memory){
     _memory = memory;
     _paused = false;
@@ -27,6 +30,7 @@ void Audio::setPaused(bool paused) {
 }
 
 void Audio::resetAudioState() {
+    AudioLock audio_lock;
     _audioState._musicChannel.count = -1;
     _audioState._musicChannel.pattern = -1;
     _audioState._musicChannel.mask = 0;
@@ -70,6 +74,7 @@ audioState_t* Audio::getAudioState() {
 }
 
 int Audio::api_sfx(int sfx, int channel, int offset, int length){
+    AudioLock audio_lock;
     // SFX index: valid values are 0..63 for actual samples,
     // -1 to stop sound on a channel, -2 to stop looping on a channel
     // Audio channel: valid values are 0..3, -1 (autoselect), or -2 (stop sfx on any channel)
@@ -208,6 +213,7 @@ int Audio::api_sfx(int sfx, int channel, int offset, int length){
 }
 
 void Audio::api_music(int pattern, int16_t fade_len, int16_t mask){
+    AudioLock audio_lock;
     // pattern: 0..63, -1 to stop music.
     // fade_len: fade length in milliseconds (default 0)
     // mask: reserved channels
