@@ -45,6 +45,10 @@ int main(int argc, char** argv) {
         std::string cur = vm->CurrentCartFilename();
         if (cur.find("DEFAULT") != std::string::npos) { printf("frame %d: switched to default cart\n", f); return 1; }
     }
+    if (getenv("HL_DUMP8000")) {
+        int len = memory->data[0x8000] | (memory->data[0x8001] << 8);
+        printf("0x8000 length %d, text: %.120s\n", len, (const char*)&memory->data[0x8002]);
+    }
     printf("ok, %d frames\n", frames);
     return 0;
 }

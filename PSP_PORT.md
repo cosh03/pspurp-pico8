@@ -208,11 +208,25 @@ every 8 ticks at 60 fps / every 4 frames at 30 fps.
 `resetAudioState` take the lock themselves (`AudioLock`, hooks set by the platform); the mixer
 takes it around each fill. Emulator: 0 underruns through cart load and room changes (was 13-15).
 
+## Round 4 (2026-11-29): Into Ruins
+
+"Into Ruins" (sparsegamedev) stopped in its main cart with `attempt to concatenate field '?'`
+at `entdata[n]..=entdata[e]`. Cause: the starter cart stores a 10019-byte data string in upper
+RAM (`?"\^!8002"..entstr`, length at 0x8000) and the main cart reads it back with
+`chr(peek(0x8002, %0x8000))`. fake-08 capped `peek(addr, n)` and `chr(...)` at 8192 values
+(from the PICO-8 manual), so the string was cut and the last entries were missing. PICO-8 runs the
+game, so it does not enforce that. Fix: `peek` count limited only by the 64 KB address space,
+`chr` builds strings of any length (luaL_Buffer instead of an 8 KB array). Also the `\^!`
+print-poke wrote one byte past the string. split()/..=/tonum were fine.
+Checked in PPSSPP: Into Ruins starter -> main cart -> gameplay (moves, no error); Dank Tomb
+(walk + room change), PICOHOT (menus, in-game app) and Moss Moss still run.
+
 ## Upstream-worthy fixes in shared code
 - `hostCommonFunctions.cpp`: settings/cartdata files were opened with `freopen(..., stderr)`, which
   closes the logger's stream (it is also stderr); later log writes went to a closed FILE. Now
   `fopen`. The PSP logger also opens its own stream.
 - `lvm.c`: the OP_GETTABLE sandbox fallback broke `t[k]` for every table (see round 2).
+- `peek(addr, n)`/`chr()` 8192-value caps and the `\^!` off-by-one (see round 4).
 - Buttons read twice per frame (glue + flip) -> wrong btnp repeat (see round 3).
 - `Input.cpp`: btnp auto-repeat applied to the pause button (holding Start >15 frames re-toggled
   the menu); the repeat interval read the delay register.

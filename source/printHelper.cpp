@@ -391,11 +391,13 @@ int print(const std::string& str, int x, int y, uint8_t c) {
                 n+=4;
                 int addr = (int)strtol(addrHexStr.c_str(), NULL, 16);
 
-                int size = length - n;
+                // the rest of the string (after the 4 hex digits) goes to memory
+                int size = length - (n + 1);
+                if (size < 0) size = 0;
                 std::string binStr = str.substr(n + 1, size);
                 n+=size;
 
-                for(size_t i = 0; i < size; i++) {
+                for(int i = 0; i < size && addr + i < 0x10000; i++) {
                     _ph_mem->data[addr + i] = binStr[i];
                 }
             }

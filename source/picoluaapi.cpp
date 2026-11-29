@@ -1131,9 +1131,10 @@ int peek(lua_State *L) {
 
     if (numArgs > 1) {
         int tmpNumToReturn = lua_tonumber(L,2);
-        //pico 8 docs say up to 8192 - clamp to this limit
+        // The PICO-8 manual says "max 8192", but PICO-8 returns more: Into Ruins reads a
+        // 10019-byte string with peek(0x8002, n) and works there. Limit to the address space.
         if (tmpNumToReturn > 0) {
-            numToReturn = tmpNumToReturn > 8192 ? 8192 : tmpNumToReturn;
+            numToReturn = tmpNumToReturn > 0x10000 ? 0x10000 : tmpNumToReturn;
         }
     }
 
