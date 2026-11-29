@@ -68,11 +68,20 @@ int psp_exec_eboot(const char *eboot, const char *own_dir, char *err, int errlen
 		snprintf(err, errlen, "missing %s", eboot);
 		return -1;
 	}
-	snprintf(prx, sizeof prx, "%s/kernel_functions.prx", own_dir);
-	if (!exists(prx)) snprintf(prx, sizeof prx, "ms0:/PSP/GAME/RetroArch/kernel_functions.prx");
 	snprintf(arg, sizeof arg, "%s", eboot);
-	if (exists(prx) && load_prx(prx) >= 0) {
-		exitspawn_kernel(arg, strlen(arg) + 1, arg);
+	/* kernel_functions.prx: next to this EBOOT, in the folder of the EBOOT being started (the
+	   TUPRP launcher: PSP/GAME/TUPRP/), then RetroArch's (TUPRP launch protocol) */
+	static char edir[256];
+	snprintf(edir, sizeof edir, "%s", eboot);
+	char *sl = strrchr(edir, '/');
+	if (sl) *sl = 0;
+	const char *dirs[3] = { own_dir, edir, "ms0:/PSP/GAME/RetroArch" };
+	for (int i = 0; i < 3; i++) {
+		snprintf(prx, sizeof prx, "%s/kernel_functions.prx", dirs[i]);
+		if (exists(prx) && load_prx(prx) >= 0) {
+			exitspawn_kernel(arg, strlen(arg) + 1, arg);
+			break; /* only returns on failure */
+		}
 	}
 	/* fallback (works on some CFWs from user mode) */
 	struct SceKernelLoadExecParam p;

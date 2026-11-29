@@ -6,6 +6,7 @@
 #include <pspgu.h>
 #include <pspctrl.h>
 #include <pspaudio.h>
+#include <pspsdk.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -79,6 +80,7 @@ volatile bool audio_running = false;
 Audio* audio_engine = nullptr;
 
 int mixer_main(SceSize, void*) {
+	pspSdkDisableFPUExceptions();
 	int write = 0;
 	while (!audio_term) {
 		if (sceKernelWaitSema(ring_free, 1, nullptr) < 0 || audio_term) break;
@@ -100,6 +102,7 @@ int mixer_main(SceSize, void*) {
 }
 
 int output_main(SceSize, void*) {
+	pspSdkDisableFPUExceptions();
 	if (sceAudioSRCChReserve(audio_samples, audio_rate, 2) < 0) {
 		psp_stats.audio_error = 1;
 		return 0;

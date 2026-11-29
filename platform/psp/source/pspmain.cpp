@@ -13,6 +13,7 @@
 #include <pspkernel.h>
 #include <psppower.h>
 #include <pspdisplay.h>
+#include <pspsdk.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -81,6 +82,7 @@ static std::string read_launch_file(const std::string& dir) {
 int main(int argc, char* argv[]) {
 	// 333 MHz before anything else (the default is 222 MHz)
 	scePowerSetClockFrequency(333, 333, 166);
+	pspSdkDisableFPUExceptions();
 
 	SceUID th = sceKernelCreateThread("f08 callbacks", callback_thread, 0x11, 0x1000, PSP_THREAD_ATTR_USER, nullptr);
 	if (th >= 0) sceKernelStartThread(th, 0, nullptr);
