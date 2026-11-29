@@ -32,7 +32,7 @@ LDFLAGS = -Wl,-u,sceKernelCreateLwMutex,-u,sceKernelDeleteLwMutex,-u,sceKernelLo
 LIBS = -lstdc++ -lpspgu -lpspaudio -lpspctrl -lpsppower -lpsprtc -lm
 
 EXTRA_TARGETS = EBOOT.PBP
-PSP_EBOOT_TITLE = FAKE-08 (PICO-8 player)
+PSP_EBOOT_TITLE = PSPURP PICO-8
 PSP_EBOOT_ICON ?= ICON0.PNG
 PSP_FW_VERSION = 500
 BUILD_PRX = 0

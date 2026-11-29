@@ -1,4 +1,4 @@
-# FAKE-08 on the PSP (TUPRP)
+# FAKE-08 on the PSP (PSPURP, PSP Ultimate Revival Project)
 
 Fork of [jtothebell/fake-08](https://github.com/jtothebell/fake-08) (branch `upstream` = 814991a)
 with a native PSP platform layer in `platform/psp`. Target: PSP-1000 (32 MB, 333 MHz, CFW).
@@ -26,7 +26,7 @@ Not in this repository:
 - PICO-8 itself (Lexaloffle) is not used or needed. fake-08 is unrelated to Lexaloffle.
 - Carts: each cart has its own licence. Dank Tomb (krajzeg) is a free download on itch.io; it has no
   explicit redistribution licence, so the hardware-test kit is for the owner's own use. Don't bundle
-  it in a public TUPRP release without the author's OK.
+  it in a public PSPURP release without the author's OK.
 
 ## Architecture
 
@@ -54,15 +54,15 @@ Not in this repository:
 - `platform/psp/source/psp_exec.c`: start another EBOOT on exit via `kernel_functions.prx`
   (`sceKernelLoadExecVSHMs2`, like RetroArch / retro-launcher), fallback `sceKernelLoadExec`.
 
-### Start modes (TUPRP conventions, same as retro-launcher)
-1. No arguments, no `rpgp-launch.txt`: FAKE-08's cart picker. It lists `ms0:/PICO8/*.p8, *.png`
+### Start modes (PSPURP conventions, same as retro-launcher)
+1. No arguments, no `pspurp-launch.txt` (older cards: `rpgp-launch.txt`): FAKE-08's cart picker. It lists `ms0:/PICO8/*.p8, *.png`
    (subfolders via Up/Down) plus the carts in `<EBOOT folder>/roms`.
 2. `argv[1]` = cart path, `argv[2]` = EBOOT to start on exit (like our patched RetroArch cores).
-3. `rpgp-launch.txt` next to the EBOOT:
+3. `pspurp-launch.txt` next to the EBOOT (falls back to the pre-rename `rpgp-launch.txt`):
    ```
    kind=pico8
    rom=roms/dankrelease.p8.png     (relative to the EBOOT folder, or ms0:/...)
-   return=none                     (or an EBOOT path, e.g. the TUPRP launcher)
+   return=none                     (or an EBOOT path, e.g. the PSPURP launcher)
    ```
 In modes 2/3, leaving the cart (HOME, L+R+Start, or pause menu > "exit to menu") exits to `return`
 or the XMB. A cart that fails to load shows the picker with the error instead.
@@ -234,7 +234,7 @@ Checked in PPSSPP: Into Ruins starter -> main cart -> gameplay (moves, no error)
 
 ## Testing in the emulator
 On moonfall (laptop runs no emulator): `platform/psp/tools/emutest.sh <localdir> [prof]` copies
-the EBOOT to `ms/PSP/GAME/TUPRP-PICO8`, runs `tools/play2.sh` (Xvfb :78) there, starts Dank Tomb
+the EBOOT to `ms/PSP/GAME/PSPURP-PICO8`, runs `tools/play2.sh` (Xvfb :78) there, starts Dank Tomb
 from the picker, walks, and prints the stats lines and the average drawn fps.
 `tools/rplay.sh` runs any key script. `tools/symprof.py` symbolises `prof.mjs` samples.
 Emulator memstick root `ms0:/` = `emu-home2/.config/ppsspp` (test carts in `PICO8/tests`);
@@ -245,4 +245,4 @@ Emulator memstick root `ms0:/` = `emu-home2/.config/ppsspp` (test carts in `PICO
   `pico.log`.
 - Pause-menu "exit to settings" and FAKE-08's other screen modes 5-7 (mirroring) are not done
   (upstream doesn't do them on 3DS either).
-- TUPRP integration: per-cart EBOOT + icon (rpgp-launch.txt, kind=pico8), launcher entry.
+- PSPURP integration: per-cart EBOOT + icon (pspurp-launch.txt, kind=pico8), launcher entry.

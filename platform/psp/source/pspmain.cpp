@@ -1,10 +1,10 @@
 // FAKE-08 PSP entry point (replaces source/main.cpp on this platform).
 //
 // Start modes:
-//   - no arguments, no rpgp-launch.txt: the FAKE-08 cart picker (ms0:/PICO8 + <EBOOT dir>/roms)
-//   - argv[1] = cart path, argv[2] = EBOOT to start on exit (same convention as the TUPRP
+//   - no arguments, no pspurp-launch.txt (or the older rpgp-launch.txt): the FAKE-08 cart picker (ms0:/PICO8 + <EBOOT dir>/roms)
+//   - argv[1] = cart path, argv[2] = EBOOT to start on exit (same convention as the PSPURP
 //     RetroArch cores; argv[0] is this EBOOT)
-//   - rpgp-launch.txt next to the EBOOT (TUPRP per-game icon):
+//   - pspurp-launch.txt (else rpgp-launch.txt) next to the EBOOT (PSPURP per-game icon):
 //         kind=pico8
 //         rom=dankrelease.p8.png        (relative to the EBOOT folder, or ms0:/...)
 //         return=none                   (or an EBOOT path to start on exit)
@@ -45,7 +45,7 @@ static volatile int leaving = 0;
 static SceUID home_sema = -1;
 
 // Leave the player: the ONE exit path. Ends lastrun.log, stops audio, then chain-loads the return EBOOT
-// (the TUPRP launcher gets argv[1] = "tuprp-return=<reason>") or goes back to the XMB. Runs once; a second
+// (the PSPURP launcher gets argv[1] = "pspurp-return=<reason>") or goes back to the XMB. Runs once; a second
 // caller (HOME watchdog vs main thread) parks. reason: quit | error | home | oom
 extern "C" __attribute__((noreturn)) void psp_leave(const char* reason) {
 	int intr = sceKernelCpuSuspendIntr();
@@ -62,7 +62,7 @@ extern "C" __attribute__((noreturn)) void psp_leave(const char* reason) {
 	psp_audio_shutdown();
 	if (return_path[0]) {
 		static char tag[48], err[256];
-		snprintf(tag, sizeof tag, "tuprp-return=%s", reason);
+		snprintf(tag, sizeof tag, "pspurp-return=%s", reason);
 		lr_leave(return_path);
 		psp_exec_eboot2(return_path, tag, psp_eboot_dir.c_str(), err, sizeof err);
 		lr_printf("note", "chain-load failed: %s", err);
@@ -157,10 +157,11 @@ static std::string resolve(const std::string& dir, const char* v) {
 	return dir + "/" + v;
 }
 
-// Reads rpgp-launch.txt; returns the cart path ("" if none)
+// Reads pspurp-launch.txt (else the pre-rename rpgp-launch.txt); returns the cart path ("" if none)
 static std::string read_launch_file(const std::string& dir) {
 	std::string cart;
-	FILE* f = fopen((dir + "/rpgp-launch.txt").c_str(), "r");
+	FILE* f = fopen((dir + "/pspurp-launch.txt").c_str(), "r");
+	if (!f) f = fopen((dir + "/rpgp-launch.txt").c_str(), "r");
 	if (!f) return cart;
 	char line[320];
 	while (fgets(line, sizeof line, f)) {
