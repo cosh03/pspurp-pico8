@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <stdio.h>
 
 namespace {
 
@@ -75,7 +76,23 @@ inline void small_free(void* p, size_t cls) {
 
 } // namespace
 
+extern "C" void psp_report_oom(const char* what);   // lastrun.log (pspmain.cpp)
+static void* note_oom(void* p, size_t n) {
+	static int logged;
+	if (!p && logged++ < 3) {
+		char m[64];
+		snprintf(m, sizeof m, "lua allocation of %u bytes failed", (unsigned)n);
+		psp_report_oom(m);
+	}
+	return p;
+}
+static void* psp_lua_alloc_inner(void* ud, void* ptr, size_t osize, size_t nsize);
 void* psp_lua_alloc(void* ud, void* ptr, size_t osize, size_t nsize) {
+	void* p = psp_lua_alloc_inner(ud, ptr, osize, nsize);
+	return nsize ? note_oom(p, nsize) : p;
+}
+
+static void* psp_lua_alloc_inner(void* ud, void* ptr, size_t osize, size_t nsize) {
 	(void)ud;
 	// ptr == NULL: osize is a type tag, not a size
 	size_t ocls = ptr ? class_of(osize) : 0;

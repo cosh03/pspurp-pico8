@@ -1,3 +1,6 @@
+#ifdef __PSP__
+extern "C" void psp_report_error(const char* msg);   // lastrun.log (platform/psp)
+#endif
 #include <string>
 #include <functional>
 #include <chrono>
@@ -492,6 +495,9 @@ bool Vm::LoadCart(std::string filename, bool loadBiosOnFail){
     // If cart has a load error (file not found, etc.), load default cart with error
     if (cart->LoadError.length() > 0) {
         Logger_Write("Cart load error: %s\n", cart->LoadError.c_str());
+#ifdef __PSP__
+        psp_report_error((std::string("Cart load error: ") + cart->LoadError).c_str());
+#endif
         // Save the error message so default cart can display it
         _cartLoadError = cart->LoadError;
         delete cart;
@@ -642,6 +648,9 @@ bool Vm::Step(){
     {
         char const *message = lua_tostring(_luaState, -1);
         Logger_Write("error calling tick function: %s\n", message);
+#ifdef __PSP__
+        psp_report_error((std::string("Error in main loop: ") + (message ? message : "?")).c_str());
+#endif
         _cartLoadError = "Error in main loop: " + std::string(message);
         lua_pop(_luaState, 1);
         // Return to menu on error

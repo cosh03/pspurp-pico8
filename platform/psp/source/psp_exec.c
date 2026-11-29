@@ -63,12 +63,23 @@ static int load_prx(const char *prx) {
 }
 
 int psp_exec_eboot(const char *eboot, const char *own_dir, char *err, int errlen) {
-	static char prx[256], arg[256];
+	return psp_exec_eboot2(eboot, NULL, own_dir, err, errlen);
+}
+
+int psp_exec_eboot2(const char *eboot, const char *arg1, const char *own_dir, char *err, int errlen) {
+	static char prx[256], arg[512];
+	int alen;
 	if (!exists(eboot)) {
 		snprintf(err, errlen, "missing %s", eboot);
 		return -1;
 	}
+	/* argp = NUL-separated argv: [0] the EBOOT itself, [1] optional (e.g. "tuprp-return=quit") */
 	snprintf(arg, sizeof arg, "%s", eboot);
+	alen = (int)strlen(arg) + 1;
+	if (arg1 && alen + (int)strlen(arg1) + 1 <= (int)sizeof arg) {
+		memcpy(arg + alen, arg1, strlen(arg1) + 1);
+		alen += (int)strlen(arg1) + 1;
+	}
 	/* kernel_functions.prx: next to this EBOOT, in the folder of the EBOOT being started (the
 	   TUPRP launcher: PSP/GAME/TUPRP/), then RetroArch's (TUPRP launch protocol) */
 	static char edir[256];
@@ -79,7 +90,7 @@ int psp_exec_eboot(const char *eboot, const char *own_dir, char *err, int errlen
 	for (int i = 0; i < 3; i++) {
 		snprintf(prx, sizeof prx, "%s/kernel_functions.prx", dirs[i]);
 		if (exists(prx) && load_prx(prx) >= 0) {
-			exitspawn_kernel(arg, strlen(arg) + 1, arg);
+			exitspawn_kernel(arg, alen, arg);
 			break; /* only returns on failure */
 		}
 	}
@@ -87,7 +98,7 @@ int psp_exec_eboot(const char *eboot, const char *own_dir, char *err, int errlen
 	struct SceKernelLoadExecParam p;
 	memset(&p, 0, sizeof p);
 	p.size = sizeof p;
-	p.args = strlen(arg) + 1;
+	p.args = alen;
 	p.argp = arg;
 	int r = sceKernelLoadExec(arg, &p);
 	snprintf(err, errlen, "could not start %s (%08X)", eboot, r);

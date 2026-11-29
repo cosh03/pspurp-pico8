@@ -1,4 +1,7 @@
 
+#ifdef __PSP__
+extern "C" void psp_report_error(const char* msg);   // lastrun.log (platform/psp)
+#endif
 #include <string>
 #include <vector>
 #include <tuple>
@@ -1307,6 +1310,10 @@ int printh(lua_State *L) {
         printf("%s\n", utf8str.c_str());
 #ifdef __PSP__
         Logger_Write("printh: %s\n", utf8str.c_str());
+#ifdef __PSP__
+        // the runtime error screen (p8GlobalLuaFunctions.h) reports the error with printh
+        if (utf8str.compare(0, 15, "runtime error: ") == 0) psp_report_error(utf8str.c_str());
+#endif
 #endif
     }
     return 0;

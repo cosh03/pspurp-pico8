@@ -1,6 +1,7 @@
 # FAKE-08 for the PSP (pspdev toolchain: export PSPDEV, PATH=$PSPDEV/bin:$PATH; then make -C platform/psp)
 TARGET = fake08
 APP_VERSION ?= v0.0.2.20p1
+GIT_VERSION ?= dev
 ROOT = ../..
 
 CORE_SRC = $(filter-out $(ROOT)/source/main.cpp,$(wildcard $(ROOT)/source/*.cpp))
@@ -14,7 +15,7 @@ INCDIR = $(ROOT)/source $(ROOT)/libs/z8lua $(ROOT)/libs/lodepng $(ROOT)/libs/sim
 OPT ?= -O2 -g
 WRAPV ?= -fwrapv -DZ8LUA_WRAPV
 CFLAGS = $(OPT) -G0 -Wall -Wno-unused -Wno-sign-compare -DMINIZ_NO_TIME -D__PSP__ $(WRAPV) \
-         -DVER_STR=\"$(APP_VERSION)\" -MMD -MP $(EXTRA_CFLAGS)
+         -DVER_STR=\"$(APP_VERSION)\" -DPSP_GIT_VERSION=\"$(GIT_VERSION)\" -MMD -MP $(EXTRA_CFLAGS)
 CXXFLAGS = $(CFLAGS) -std=gnu++17 -fpermissive
 ASFLAGS = $(CFLAGS)
 
@@ -26,7 +27,8 @@ LDFLAGS = -Wl,-u,sceKernelCreateLwMutex,-u,sceKernelDeleteLwMutex,-u,sceKernelLo
           -Wl,-u,sceKernelReferSemaStatus,-u,sceKernelReferThreadStatus,-u,sceKernelDeleteThread,-u,sceKernelExitThread \
           -Wl,-u,sceKernelDeleteMsgPipe,-u,sceKernelSendMsgPipe,-u,sceKernelTrySendMsgPipe \
           -Wl,-u,sceKernelReceiveMsgPipe,-u,sceKernelTryReceiveMsgPipe,-u,sceKernelReferMsgPipeStatus \
-          -Wl,-u,sceKernelUtilsMt19937Init,-u,sceKernelUtilsMt19937UInt,-u,sceKernelLibcGettimeofday
+          -Wl,-u,sceKernelUtilsMt19937Init,-u,sceKernelUtilsMt19937UInt,-u,sceKernelLibcGettimeofday \
+          -Wl,--wrap=exit,--wrap=abort
 LIBS = -lstdc++ -lpspgu -lpspaudio -lpspctrl -lpsppower -lpsprtc -lm
 
 EXTRA_TARGETS = EBOOT.PBP
