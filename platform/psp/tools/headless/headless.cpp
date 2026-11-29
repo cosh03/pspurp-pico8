@@ -11,6 +11,19 @@
 #include "logger.h"
 #include "stubhost.h"
 
+#ifdef HEADLESS_SKIPDRAW
+// HL_DRY=1: like the PSP host when it runs late, 3 of 4 _draw calls are dry runs (g_dry_draw).
+// The screen at the drawn frames must match a run without HL_DRY (cart state kept).
+#include "lua.h"
+extern int g_dry_draw;
+static int hl_frame = 0;
+int psp_lua_skipdraw(lua_State* L) {
+    bool skip = getenv("HL_DRY") && (hl_frame % 4) != 0;
+    g_dry_draw = skip;
+    lua_pushboolean(L, skip);
+    return 1;
+}
+#endif
 int main(int argc, char** argv) {
     StubHost* host = new StubHost();
     PicoRam* memory = new PicoRam();
@@ -36,7 +49,16 @@ int main(int argc, char** argv) {
         host->stubInput(held & ~prev, held);
         prev = held;
         if (getenv("HL_TRACE")) fprintf(stderr, "-- frame %d\n", f);
+#ifdef HEADLESS_SKIPDRAW
+        hl_frame = f;
+#endif
         vm->Step();
+#ifdef HEADLESS_SKIPDRAW
+        g_dry_draw = 0;
+        static uint32_t dhash = 2166136261u;
+        if (f % 4 == 0) for (int k = 0x6000; k < 0x8000; k++) dhash = (dhash ^ memory->data[k]) * 16777619u;
+        if (f % 300 == 299) printf("frame %d drawn-frames screen hash %08x\n", f, dhash);
+#endif
         audio->FillMonoAudioBuffer(abuf, 0, 368);
         // FNV-1a over the screen (0x6000-0x7fff) and the audio block
         for (int k = 0x6000; k < 0x8000; k++) hash = (hash ^ memory->data[k]) * 16777619u;

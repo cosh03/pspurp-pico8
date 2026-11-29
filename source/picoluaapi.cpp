@@ -81,8 +81,13 @@ int noopreturns(lua_State *L, const char * name) {
 }
 
 /*functions to expose to lua*/
+// Dry draw (PSP frame skipping): while set, the pixel-writing calls return at once. The cart's
+// _draw still runs, so state it advances there (animations, moving hazards, rnd() calls) keeps
+// real-time speed even when the picture is skipped.
+int g_dry_draw = 0;
 //Graphics
 int cls(lua_State *L){
+    if (g_dry_draw) return 0;
     if (lua_gettop(L) == 0) {
         _graphicsForLuaApi->cls();
     }
@@ -95,6 +100,7 @@ int cls(lua_State *L){
 }
 
 int pset(lua_State *L){
+    if (g_dry_draw) return 0;
     int x = lua_tonumber(L,1);
     int y = lua_tonumber(L,2);
 
@@ -138,6 +144,7 @@ int color(lua_State *L){
 }
 
 int line (lua_State *L){
+    if (g_dry_draw) return 0;
     if (lua_gettop(L) == 0) {
         _graphicsForLuaApi->line();
     }
@@ -181,6 +188,7 @@ int line (lua_State *L){
 }
 
 int tline (lua_State *L){
+    if (g_dry_draw) return 0;
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     fix32 mx = 0, my = 0, mdx = fix32::frombits(0x2000), mdy = 0;
 
@@ -203,6 +211,7 @@ int tline (lua_State *L){
 }
 
 int circ(lua_State *L){
+    if (g_dry_draw) return 0;
     int ox = lua_tonumber(L,1);
     int oy = lua_tonumber(L,2);
 
@@ -224,6 +233,7 @@ int circ(lua_State *L){
 }
 
 int circfill(lua_State *L){
+    if (g_dry_draw) return 0;
     int ox = lua_tonumber(L,1);
     int oy = lua_tonumber(L,2);
 
@@ -245,6 +255,7 @@ int circfill(lua_State *L){
 }
 
 int oval(lua_State *L){
+    if (g_dry_draw) return 0;
 
     if (lua_gettop(L) >= 4) {
         int x1 = lua_tonumber(L,1);
@@ -267,6 +278,7 @@ int oval(lua_State *L){
 }
 
 int ovalfill(lua_State *L){
+    if (g_dry_draw) return 0;
     if (lua_gettop(L) >= 4) {
         int x1 = lua_tonumber(L,1);
         int y1 = lua_tonumber(L,2);
@@ -288,6 +300,7 @@ int ovalfill(lua_State *L){
 }
 
 int rect(lua_State *L){
+    if (g_dry_draw) return 0;
 
     if (lua_gettop(L) >= 4) {
         int x1 = lua_tonumber(L,1);
@@ -310,6 +323,7 @@ int rect(lua_State *L){
 }
 
 int rectfill(lua_State *L){
+    if (g_dry_draw) return 0;
     if (lua_gettop(L) >= 4) {
         int x1 = lua_tonumber(L,1);
         int y1 = lua_tonumber(L,2);
@@ -331,6 +345,7 @@ int rectfill(lua_State *L){
 }
 
 int rrect(lua_State *L){
+    if (g_dry_draw) return 0;
 
     if (lua_gettop(L) >= 5) {
         int x = lua_tonumber(L,1);
@@ -353,6 +368,7 @@ int rrect(lua_State *L){
 }
 
 int rrectfill(lua_State *L){
+    if (g_dry_draw) return 0;
     if (lua_gettop(L) >= 5) {
         int x = lua_tonumber(L,1);
         int y = lua_tonumber(L,2);
@@ -438,6 +454,7 @@ int print(lua_State *L){
 }
 
 int spr(lua_State *L) {
+    if (g_dry_draw) return 0;
     if (lua_gettop(L) < 3) {
         return 0;
     }
@@ -470,6 +487,7 @@ int spr(lua_State *L) {
 }
 
 int sspr(lua_State *L) {
+    if (g_dry_draw) return 0;
     if (lua_gettop(L) < 6) {
         return 0;
     }
@@ -627,6 +645,7 @@ int mset(lua_State *L) {
 }
 
 int gfx_map(lua_State *L) {
+    if (g_dry_draw) return 0;
     const bool bigMap = _ramForLuaApi->hwState.mapMemMapping >= 0x80;
 	const int bigMapLocation = _ramForLuaApi->hwState.mapMemMapping << 8;
 	const int mapSize = bigMap 

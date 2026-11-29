@@ -195,12 +195,16 @@ void list_carts_in(const string& dir, vector<string>& out) {
 PspStats psp_stats;
 int psp_tick_drew = -1;
 
-// __f08_skipdraw() for the cart glue (60 fps carts): skip this _draw when the loop runs late, at
-// most max_skip times in a row. PICO-8 itself drops to 30 drawn fps (max_skip 1); the default 3
-// keeps the game speed right on the real PSP at >= 15 drawn fps (Dank Tomb's _draw alone takes
-// about two frames there).
+// __f08_skipdraw() for the cart glue (60 fps carts), called before each _draw: when the loop runs
+// late (at most max_skip times in a row) this _draw becomes a dry run: its Lua code runs but the
+// pixel calls return at once (g_dry_draw, picoluaapi.cpp; cleared after the step). Carts that
+// move things in _draw (Feathered Escape's saws) used to run those in slow motion when whole
+// _draw calls were skipped. The default 3 keeps the game speed right on the real PSP at >= 15
+// drawn fps (Dank Tomb's _draw alone takes about two frames there).
+extern int g_dry_draw;
 extern "C++" int psp_lua_skipdraw(lua_State* L) {
 	bool skip = tick_late && skipped_run < max_skip;
+	g_dry_draw = skip ? 1 : 0;
 	psp_tick_drew = skip ? 0 : 1;
 	skipped_run = skip ? skipped_run + 1 : 0;
 	if (skip) psp_stats.cart_draw_skips++;

@@ -18,6 +18,8 @@ extern "C" void psp_report_error(const char* msg);   // lastrun.log (platform/ps
 #include "lvm.h"
 #ifdef __PSP__
 void* psp_lua_alloc(void* ud, void* ptr, size_t osize, size_t nsize);
+#endif
+#if defined(__PSP__) || defined(HEADLESS_SKIPDRAW)
 int psp_lua_skipdraw(lua_State* L);
 #endif
 #include "graphics.h"
@@ -56,7 +58,7 @@ bool _initializeLuaState(lua_State* luaState) {
     //system
     //must be registered before loading globals for pause menu to work
     lua_register(luaState, "__listcarts", listcarts);
-#ifdef __PSP__
+#if defined(__PSP__) || defined(HEADLESS_SKIPDRAW)
     lua_register(luaState, "__f08_skipdraw", psp_lua_skipdraw);
 #endif
     lua_register(luaState, "__listdirs", listdirs);
