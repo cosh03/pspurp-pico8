@@ -666,6 +666,12 @@ static int is_env_local (const Proto *p, int reg, int pc) {
   return name != NULL && strcmp(name, LUA_ENV) == 0;
 }
 
+/* is upvalue 'idx' of 'p' named _ENV? */
+static int is_env_upval (const Proto *p, int idx) {
+  TString *name = (idx < p->sizeupvalues) ? p->upvalues[idx].name : NULL;
+  return name != NULL && strcmp(getstr(name), LUA_ENV) == 0;
+}
+
 #if defined(Z8LUA_WRAPV)
 /* built with -fwrapv: fix32 overflow wraps as the FORLOOP check expects, full optimization is safe
    (O0 made the whole interpreter ~10x slower) */
@@ -741,7 +747,10 @@ void luaV_execute (lua_State *L) {
         // an allowlist or something. Again, not really sure, don't really love this 
         // solution, but I guess it works for now.
         // Note that this was observed in Jan 2026, PICO-8 version 0.2.7, Ex-Terra dated 2024-09-23 fucntion called draw_gbullets_old
-        if (ttisnil(ra) && ttisstring(RKC(i))) {
+        // Only when the upvalue is _ENV: GETTABUP is also used for t.k on any upvalue table t
+        // (a chunk-level local captured by a function). Falling back there made t.k return the
+        // global k (SUPER World of Goo: level.pal became the pal() function).
+        if (ttisnil(ra) && ttisstring(RKC(i)) && is_env_upval(cl->p, b)) {
           Table *reg = hvalue(&G(L)->l_registry);
           TString *sandboxKey = luaS_newliteral(L, "__PICO8_SANDBOX");
           const TValue *sandbox = luaH_getstr(reg, sandboxKey);
