@@ -55,10 +55,10 @@ Not in this repository:
   (`sceKernelLoadExecVSHMs2`, like RetroArch / retro-launcher), fallback `sceKernelLoadExec`.
 
 ### Start modes (PSPURP conventions, same as retro-launcher)
-1. No arguments, no `pspurp-launch.txt` (older cards: `rpgp-launch.txt`): FAKE-08's cart picker. It lists `ms0:/PICO8/*.p8, *.png`
+1. No arguments, no `pspurp-launch.txt`: FAKE-08's cart picker. It lists `ms0:/PICO8/*.p8, *.png`
    (subfolders via Up/Down) plus the carts in `<EBOOT folder>/roms`.
 2. `argv[1]` = cart path, `argv[2]` = EBOOT to start on exit (like our patched RetroArch cores).
-3. `pspurp-launch.txt` next to the EBOOT (falls back to the pre-rename `rpgp-launch.txt`):
+3. `pspurp-launch.txt` next to the EBOOT:
    ```
    kind=pico8
    rom=roms/dankrelease.p8.png     (relative to the EBOOT folder, or ms0:/...)

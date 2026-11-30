@@ -1,10 +1,10 @@
 // FAKE-08 PSP entry point (replaces source/main.cpp on this platform).
 //
 // Start modes:
-//   - no arguments, no pspurp-launch.txt (or the older rpgp-launch.txt): the FAKE-08 cart picker (ms0:/PICO8 + <EBOOT dir>/roms)
+//   - no arguments, no pspurp-launch.txt: the FAKE-08 cart picker (ms0:/PICO8 + <EBOOT dir>/roms)
 //   - argv[1] = cart path, argv[2] = EBOOT to start on exit (same convention as the PSPURP
 //     RetroArch cores; argv[0] is this EBOOT)
-//   - pspurp-launch.txt (else rpgp-launch.txt) next to the EBOOT (PSPURP per-game icon):
+//   - pspurp-launch.txt next to the EBOOT (PSPURP per-game icon):
 //         kind=pico8
 //         rom=dankrelease.p8.png        (relative to the EBOOT folder, or ms0:/...)
 //         return=none                   (or an EBOOT path to start on exit)
@@ -157,11 +157,10 @@ static std::string resolve(const std::string& dir, const char* v) {
 	return dir + "/" + v;
 }
 
-// Reads pspurp-launch.txt (else the pre-rename rpgp-launch.txt); returns the cart path ("" if none)
+// Reads pspurp-launch.txt; returns the cart path ("" if none)
 static std::string read_launch_file(const std::string& dir) {
 	std::string cart;
 	FILE* f = fopen((dir + "/pspurp-launch.txt").c_str(), "r");
-	if (!f) f = fopen((dir + "/rpgp-launch.txt").c_str(), "r");
 	if (!f) return cart;
 	char line[320];
 	while (fgets(line, sizeof line, f)) {
