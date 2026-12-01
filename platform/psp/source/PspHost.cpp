@@ -2,6 +2,7 @@
 // Notes on design decisions are in PSP_PORT.md at the repository root.
 
 #include "pspurp_remote.h"
+#include "pspurp_flip.h"
 #include <pspkernel.h>
 #include <pspdisplay.h>
 #include <pspgu.h>
@@ -43,6 +44,9 @@ uint8_t __attribute__((aligned(64))) tex_t4[128 * 64];
 uint32_t __attribute__((aligned(64))) clut[16];
 uint32_t abgr_colors[144];
 unsigned int last_swap_vcount = 0xFFFFFFFF;
+// three 512x272 RGBA8888 screen buffers in VRAM (1.6 MB), latched at vblank (pspurp_flip.c): no tearing,
+// and a tick never waits for the display (the third buffer is always free)
+static PspurpFlip flip;
 
 struct Vertex {
 	float u, v;
@@ -292,6 +296,11 @@ void Host::oneTimeSetup(Audio* audio) {
 	sceGuSync(0, 0);
 	sceDisplayWaitVblankStart();
 	sceGuDisplay(GU_TRUE);
+	{
+		const unsigned fb = BUF_W * SCR_H * 4;
+		void* bufs[3] = {(void*)0x44000000, (void*)(0x44000000 + fb), (void*)(0x44000000 + 2 * fb)};
+		pspurp_flip_init(&flip, 3, bufs, BUF_W, PSP_DISPLAY_PIXEL_FORMAT_8888);   // shows the cleared buffer 0
+	}
 
 	loadSettingsIni();
 	if (FILE* f = fopen((_logFilePrefix + "psp.ini").c_str(), "r")) {
@@ -390,13 +399,8 @@ void Host::waitForTargetFps() {
 }
 
 void Host::drawFrame(uint8_t* picoFb, uint8_t* screenPaletteMap, uint8_t drawMode) {
-	// Swapping twice within one vblank would draw into the buffer still on screen (tearing).
-	// Skip this draw then: the next tick draws the latest picture anyway.
-	unsigned int vc = sceDisplayGetVcount();
-	if (vc == last_swap_vcount) {
-		psp_stats.draw_skips++;
-		return;
-	}
+	// a buffer that is neither on screen nor latched (triple buffering: never waits)
+	void* draw_buf = pspurp_flip_next_draw(&flip);
 
 	uint32_t draw_t0 = sceKernelGetSystemTimeLow();
 	memcpy(tex_t4, picoFb, sizeof tex_t4);
@@ -429,6 +433,7 @@ void Host::drawFrame(uint8_t* picoFb, uint8_t* screenPaletteMap, uint8_t drawMod
 	}
 
 	sceGuStart(GU_DIRECT, gu_list);
+	sceGuDrawBufferList(GU_PSM_8888, pspurp_flip_vram_off(draw_buf), BUF_W);
 	sceGuClearColor(0xFF000000);
 	sceGuClear(GU_COLOR_BUFFER_BIT);
 	sceGuClutMode(GU_PSM_8888, 0, 0x0F, 0);
@@ -448,7 +453,7 @@ void Host::drawFrame(uint8_t* picoFb, uint8_t* screenPaletteMap, uint8_t drawMod
 	sceGuDrawArray(GU_TRIANGLE_STRIP, GU_TEXTURE_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_2D, 4, 0, v);
 	sceGuFinish();
 	sceGuSync(0, 0);
-	sceGuSwapBuffers(); // shown from the next vblank (NEXTFRAME swap behaviour, set in oneTimeSetup; no wait here)
+	pspurp_flip_present(&flip, draw_buf); // shown from the next vblank; a newer frame before it replaces it
 	last_swap_vcount = sceDisplayGetVcount();
 	psp_stats.draws++;
 	psp_stats.draw_us += sceKernelGetSystemTimeLow() - draw_t0;
