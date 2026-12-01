@@ -2,6 +2,7 @@
 
 #include <string>
 #include <tuple>
+#include <vector>
 #include "hostVmShared.h"
 #include "PicoRam.h"
 #include <fix32.h>
@@ -58,11 +59,15 @@ class Graphics {
 	void _safeSetPixelFromPen(int x, int y);
 	void _private_h_line (int x1, int x2, int y);
 	void _private_v_line (int y1, int y2, int x);
-	int _getRRectCutAmount(int radius, int row);
+	const int16_t* _rrectInsets(int r);
+	void _rrectComputeInsets(int r, std::vector<int16_t>& out);
 
 	void _invertedCircfill(int ox, int oy, int r, uint8_t col);
+	int _evenCircle();
 
 	public:
+	// set by the Lua circ/circfill bindings: radius has a fraction >= 0.5 (even diameter mode)
+	bool _circHalfRadius = false;
 	Graphics(std::string fontdata, PicoRam* memory);
 
 	uint8_t* GetP8FrameBuffer();

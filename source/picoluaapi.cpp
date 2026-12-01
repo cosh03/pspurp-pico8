@@ -219,16 +219,21 @@ int circ(lua_State *L){
         _graphicsForLuaApi->circ(ox, oy);
     } 
     else if (lua_gettop(L) == 3){
-        int r = lua_tonumber(L,3);
+        fix32 rf = lua_tonumber(L,3);
+        int r = rf < fix32(0) ? -1 : (int)rf; // negative radius: not drawn (even -0.5)
+        _graphicsForLuaApi->_circHalfRadius = r >= 0 && (rf.bits() & 0x8000);
         _graphicsForLuaApi->circ(ox, oy, r);
     }
     else if (lua_gettop(L) > 3){
-        int r = lua_tonumber(L,3);
+        fix32 rf = lua_tonumber(L,3);
+        int r = rf < fix32(0) ? -1 : (int)rf; // negative radius: not drawn (even -0.5)
+        _graphicsForLuaApi->_circHalfRadius = r >= 0 && (rf.bits() & 0x8000);
         int16_t c = lua_tonumber(L,4);
 
         _graphicsForLuaApi->circ(ox, oy, r, c);
     }
 
+    _graphicsForLuaApi->_circHalfRadius = false;
     return 0;
 }
 
@@ -241,16 +246,21 @@ int circfill(lua_State *L){
         _graphicsForLuaApi->circfill(ox, oy);
     } 
     else if (lua_gettop(L) == 3){
-        int r = lua_tonumber(L,3);
+        fix32 rf = lua_tonumber(L,3);
+        int r = rf < fix32(0) ? -1 : (int)rf; // negative radius: not drawn (even -0.5)
+        _graphicsForLuaApi->_circHalfRadius = r >= 0 && (rf.bits() & 0x8000);
         _graphicsForLuaApi->circfill(ox, oy, r);
     }
     else if (lua_gettop(L) > 3){
-        int r = lua_tonumber(L,3);
+        fix32 rf = lua_tonumber(L,3);
+        int r = rf < fix32(0) ? -1 : (int)rf; // negative radius: not drawn (even -0.5)
+        _graphicsForLuaApi->_circHalfRadius = r >= 0 && (rf.bits() & 0x8000);
         int16_t c = lua_tonumber(L,4);
 
         _graphicsForLuaApi->circfill(ox, oy, r, c);
     }
 
+    _graphicsForLuaApi->_circHalfRadius = false;
     return 0;
 }
 

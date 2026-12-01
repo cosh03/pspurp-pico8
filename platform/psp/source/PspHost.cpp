@@ -24,6 +24,7 @@
 #include "../../../source/filehelpers.h"
 #include "../../../source/logger.h"
 #include "psp_platform.h"
+#include "lastrun.h"
 #include "lua.h"
 
 using namespace std;
@@ -58,6 +59,10 @@ int max_skip = 3;         // psp.ini maxskip=: 1 = PICO-8 behaviour (>= 30 drawn
 
 // ---- input ----------------------------------------------------------------------------------
 unsigned int pad_now = 0, pad_prev = 0;
+// players.txt pico8_buttons=: "match" (default) puts the symbols together: Cross = PICO-8 ❎ (X, button 5),
+// Circle = 🅾️ (O, button 4), Square = 🅾️, Triangle = ❎. "primary" is the old layout: Cross = 🅾️ (the
+// usual jump/confirm), Circle/Square = ❎, Triangle = 🅾️.
+bool buttons_match = true;
 const int STICK_DEAD = 48; // of 128
 
 // ---- audio ----------------------------------------------------------------------------------
@@ -164,9 +169,14 @@ uint8_t to_p8(unsigned int b) {
 	if (b & PSP_CTRL_RIGHT) r |= P8_KEY_RIGHT;
 	if (b & PSP_CTRL_UP) r |= P8_KEY_UP;
 	if (b & PSP_CTRL_DOWN) r |= P8_KEY_DOWN;
-	// PICO-8 O (Z key, usually "jump/confirm") on Cross, X on Circle / Square
-	if (b & (PSP_CTRL_CROSS | PSP_CTRL_TRIANGLE)) r |= P8_KEY_O;
-	if (b & (PSP_CTRL_CIRCLE | PSP_CTRL_SQUARE)) r |= P8_KEY_X;
+	if (buttons_match) {
+		if (b & (PSP_CTRL_CIRCLE | PSP_CTRL_SQUARE)) r |= P8_KEY_O;
+		if (b & (PSP_CTRL_CROSS | PSP_CTRL_TRIANGLE)) r |= P8_KEY_X;
+	} else {
+		// PICO-8 O (Z key, usually "jump/confirm") on Cross, X on Circle / Square
+		if (b & (PSP_CTRL_CROSS | PSP_CTRL_TRIANGLE)) r |= P8_KEY_O;
+		if (b & (PSP_CTRL_CIRCLE | PSP_CTRL_SQUARE)) r |= P8_KEY_X;
+	}
 	if (b & PSP_CTRL_START) r |= P8_KEY_PAUSE;
 	return r;
 }
@@ -232,8 +242,25 @@ Host::Host(int, int) {
 
 void Host::setPlatformParams(int, int, uint32_t, uint32_t, uint32_t, std::string, std::string, std::string) {}
 
+// ms0:/PSP/PSPURP/players.txt (written by the PSPURP launcher, may be missing): key=value lines.
+static void read_players_txt() {
+	if (FILE* f = fopen("ms0:/PSP/PSPURP/players.txt", "r")) {
+		char line[128], val[32];
+		while (fgets(line, sizeof line, f)) {
+			if (sscanf(line, " pico8_buttons = %31[a-z]", val) == 1)
+				buttons_match = strcmp(val, "primary") != 0;
+		}
+		fclose(f);
+	}
+	const char* mode = buttons_match ? "match" : "primary";
+	Logger_Write("pico8_buttons=%s (%s)\n", mode,
+	             buttons_match ? "cross=X circle=O square=O triangle=X" : "cross=O circle=X square=X triangle=O");
+	lr_line("pico8_buttons", mode);
+}
+
 void Host::oneTimeSetup(Audio* audio) {
 	audio_engine = audio;
+	read_players_txt();
 	audio_mutex = sceKernelCreateSema("f08 audio lock", 0, 1, 1, nullptr);
 
 	sceCtrlSetSamplingCycle(0);
@@ -245,6 +272,10 @@ void Host::oneTimeSetup(Audio* audio) {
 	}
 
 	sceGuInit();
+	// sceGuInit leaves the swap at PSP_DISPLAY_SETBUF_NEXTHSYNC (flip mid-scan: tearing). Flip at the
+	// next vblank instead; drawFrame's last_swap_vcount check keeps it from drawing into the buffer
+	// that is still on screen until then.
+	guSwapBuffersBehaviour(PSP_DISPLAY_SETBUF_NEXTFRAME);
 	sceGuStart(GU_DIRECT, gu_list);
 	sceGuDrawBuffer(GU_PSM_8888, (void*)0, BUF_W);
 	sceGuDispBuffer(SCR_W, SCR_H, (void*)(BUF_W * SCR_H * 4), BUF_W);
@@ -417,7 +448,7 @@ void Host::drawFrame(uint8_t* picoFb, uint8_t* screenPaletteMap, uint8_t drawMod
 	sceGuDrawArray(GU_TRIANGLE_STRIP, GU_TEXTURE_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_2D, 4, 0, v);
 	sceGuFinish();
 	sceGuSync(0, 0);
-	sceGuSwapBuffers(); // takes effect at the next vblank (no wait)
+	sceGuSwapBuffers(); // shown from the next vblank (NEXTFRAME swap behaviour, set in oneTimeSetup; no wait here)
 	last_swap_vcount = sceDisplayGetVcount();
 	psp_stats.draws++;
 	psp_stats.draw_us += sceKernelGetSystemTimeLow() - draw_t0;

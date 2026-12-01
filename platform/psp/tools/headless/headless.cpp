@@ -10,6 +10,28 @@
 #include "Audio.h"
 #include "logger.h"
 #include "stubhost.h"
+#include "cart.h"
+#include "hostVmShared.h"
+#include "lodepng.h"
+
+// HL_PNG=<prefix> HL_PNG_AT=f1,f2,..: write <prefix>-<frame>.png (128x128, screen palette applied
+// like the hosts do: palette entry & 0x8f, 128-143 = secret colours). HL_LUA=<file>: dump cart code.
+static void dumpPng(Vm* vm, const std::string& path) {
+    static const Color pal[32] = {COLOR_00,COLOR_01,COLOR_02,COLOR_03,COLOR_04,COLOR_05,COLOR_06,COLOR_07,
+        COLOR_08,COLOR_09,COLOR_10,COLOR_11,COLOR_12,COLOR_13,COLOR_14,COLOR_15,
+        COLOR_128,COLOR_129,COLOR_130,COLOR_131,COLOR_132,COLOR_133,COLOR_134,COLOR_135,
+        COLOR_136,COLOR_137,COLOR_138,COLOR_139,COLOR_140,COLOR_141,COLOR_142,COLOR_143};
+    uint8_t* fb = vm->GetPicoInteralFb();
+    uint8_t* map = vm->GetScreenPaletteMap();
+    std::vector<unsigned char> img(128 * 128 * 4);
+    for (int i = 0; i < 128 * 128; i++) {
+        uint8_t px = (fb[i >> 1] >> ((i & 1) * 4)) & 15;
+        uint8_t m = map[px] & 0x8f;
+        Color c = pal[(m & 15) + ((m & 0x80) ? 16 : 0)];
+        img[i*4] = c.Red; img[i*4+1] = c.Green; img[i*4+2] = c.Blue; img[i*4+3] = 255;
+    }
+    lodepng::encode(path, img, 128, 128);
+}
 
 #ifdef HEADLESS_SKIPDRAW
 // HL_DRY=1: like the PSP host when it runs late, 3 of 4 _draw calls are dry runs (g_dry_draw).
@@ -30,6 +52,7 @@ int main(int argc, char** argv) {
     memory->Reset();
     Audio* audio = new Audio(memory);
     Vm* vm = new Vm(host, memory, nullptr, nullptr, audio);
+    if (getenv("HL_LUA")) { Cart c(argv[1], ""); FILE* lf = fopen(getenv("HL_LUA"), "w"); fputs(c.LuaString.c_str(), lf); fclose(lf); }
     vm->LoadCart(argv[1], false);
     vm->vm_run();
     vm->api_srand(z8::fix32(1)); // deterministic runs (vm_run seeds from the clock)
@@ -52,6 +75,9 @@ int main(int argc, char** argv) {
 #ifdef HEADLESS_SKIPDRAW
         hl_frame = f;
 #endif
+        // HL_EXEC_AT=<frame> HL_EXEC=<lua>: run Lua in the cart sandbox before that frame (test setup)
+        if (getenv("HL_EXEC") && getenv("HL_EXEC_AT") && atoi(getenv("HL_EXEC_AT")) == f)
+            vm->ExecuteLua(getenv("HL_EXEC"), "");
         vm->Step();
 #ifdef HEADLESS_SKIPDRAW
         g_dry_draw = 0;
@@ -59,6 +85,11 @@ int main(int argc, char** argv) {
         if (f % 4 == 0) for (int k = 0x6000; k < 0x8000; k++) dhash = (dhash ^ memory->data[k]) * 16777619u;
         if (f % 300 == 299) printf("frame %d drawn-frames screen hash %08x\n", f, dhash);
 #endif
+        if (getenv("HL_PNG") && getenv("HL_PNG_AT")) {
+            std::string at = std::string(",") + getenv("HL_PNG_AT") + ",";
+            if (at.find("," + std::to_string(f) + ",") != std::string::npos)
+                dumpPng(vm, std::string(getenv("HL_PNG")) + "-" + std::to_string(f) + ".png");
+        }
         audio->FillMonoAudioBuffer(abuf, 0, 368);
         // FNV-1a over the screen (0x6000-0x7fff) and the audio block
         for (int k = 0x6000; k < 0x8000; k++) hash = (hash ^ memory->data[k]) * 16777619u;

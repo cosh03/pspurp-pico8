@@ -971,20 +971,35 @@ void Graphics::circ(int ox, int oy, int r, uint8_t col){
 
 	applyCameraToPoint(&ox, &oy);
 
+	// even diameter (poke(0x5f36,0x2) and a radius ending in .5 or more): the circle of the
+	// whole radius split down the middle, right/bottom halves one pixel further out
+	const int ex = _evenCircle();
+
 	int x = r;
 	int y = 0;
 	int decisionOver2 = 1-x;
 
-	while (y <= x) {
-		_safeSetPixelFromPen(ox + x, oy + y);
-		_safeSetPixelFromPen(ox + y, oy + x);
-		_safeSetPixelFromPen(ox - x, oy + y);
-		_safeSetPixelFromPen(ox - y, oy + x);
+	auto plot = [&](int dx, int dy) {
+		int px = ox + dx + (dx > 0 ? ex : 0);
+		int py = oy + dy + (dy > 0 ? ex : 0);
+		_safeSetPixelFromPen(px, py);
+		if (ex) {
+			if (dx == 0) _safeSetPixelFromPen(px + 1, py);
+			if (dy == 0) _safeSetPixelFromPen(px, py + 1);
+			if (dx == 0 && dy == 0) _safeSetPixelFromPen(px + 1, py + 1);
+		}
+	};
 
-		_safeSetPixelFromPen(ox - x, oy - y);
-		_safeSetPixelFromPen(ox - y, oy - x);
-		_safeSetPixelFromPen(ox + x, oy - y);
-		_safeSetPixelFromPen(ox + y, oy - x);
+	while (y <= x) {
+		plot(x, y);
+		plot(y, x);
+		plot(-x, y);
+		plot(-y, x);
+
+		plot(-x, -y);
+		plot(-y, -x);
+		plot(x, -y);
+		plot(y, -x);
 
 		y += 1;
 		if (decisionOver2 < 0) {
@@ -996,6 +1011,12 @@ void Graphics::circ(int ox, int oy, int r, uint8_t col){
 		}
 	}
 
+}
+
+// 0x5f36 bit 0x2 (PICO-8 0.2.6): circ/circfill with a fractional radius >= .5 draw an even
+// diameter. The Lua binding passes the radius fraction through _circHalfRadius.
+int Graphics::_evenCircle() {
+	return (_circHalfRadius && (_memory->drawState.unknown05f36 & 0x2)) ? 1 : 0;
 }
 
 void Graphics::circfill(int ox, int oy){
@@ -1079,19 +1100,25 @@ void Graphics::circfill(int ox, int oy, int r, uint8_t col){
 
 	applyCameraToPoint(&ox, &oy);
 
+	// even diameter: right half one pixel right, bottom half one pixel down, middle row and
+	// column doubled (see _evenCircle)
+	const int ex = _evenCircle();
+
 	if (r == 0) {
-		_safeSetPixelFromPen(ox, oy);
+		_private_h_line(ox, ox + ex, oy);
+		if (ex) _private_h_line(ox, ox + 1, oy + 1);
 	}
 	else if (r == 1) {
-		_safeSetPixelFromPen(ox, oy - 1);
-		_private_h_line(ox-1, ox+1, oy);
-		_safeSetPixelFromPen(ox, oy + 1);
+		_private_h_line(ox, ox + ex, oy - 1);
+		_private_h_line(ox-1, ox+1+ex, oy);
+		if (ex) _private_h_line(ox-1, ox+2, oy + 1);
+		_private_h_line(ox, ox + ex, oy + 1 + ex);
 	}
 	else if (r > 0) {
 		int x = -r, y = 0, err = 2 - 2 * r;
 		do {
-			_private_h_line(ox - x, ox + x, oy + y);
-			_private_h_line(ox - x, ox + x, oy - y);
+			_private_h_line(ox + x, ox - x + ex, oy + y + ex);
+			_private_h_line(ox + x, ox - x + ex, oy - y);
 			r = err;
 			if (r > x)
 				err += ++x * 2 + 1;
@@ -1371,58 +1398,66 @@ void Graphics::rectfill(int x1, int y1, int x2, int y2, uint8_t col) {
 	}
 }
 
-#include <cmath>
+// rrect / rrectfill (PICO-8 0.2.6). Matched pixel for pixel against PICO-8 0.2.7 (web player):
+// - nothing is drawn unless w > 0 and h > 0; a negative radius counts as 0
+// - the radius is clamped to min(w,h)/2 - 1 (integer division)
+// - each corner is the matching quadrant of an oval of size 2r+3 (radius r+1), drawn with
+//   the same stepping as ovalfill, so row i (0..r) from the edge is inset by
+//   (r+1) - halfwidth(r+1-i)
+// The insets are cached per radius; drawing is one span per row (fill) or the edge runs (outline).
+const int16_t* Graphics::_rrectInsets(int r) {
+	static std::vector<std::vector<int16_t>> cache;
+	if (r >= (int)cache.size()) {
+		if (r > 255) {
+			static std::vector<int16_t> big;
+			big.clear();
+			_rrectComputeInsets(r, big);
+			return big.data();
+		}
+		cache.resize(r + 1);
+	}
+	if (cache[r].empty()) _rrectComputeInsets(r, cache[r]);
+	return cache[r].data();
+}
 
-int Graphics::_getRRectCutAmount(int radius, int row) {
-    //reverse engineered look up tables for pixel perfect matches (and speed)
-    if (radius == 6) {
-        static int cuts[] = {5,3,2,1,1,0};
-        return (row < 6) ? cuts[row] : 0;
-    } else if (radius == 7) {
-        static int cuts[] = {6,4,3,2,1,1,0};
-        return (row < 7) ? cuts[row] : 0;
-    } else if (radius == 8) {
-        static int cuts[] = {7,5,3,2,2,1,1,0};
-        return (row < 8) ? cuts[row] : 0;
-    } else if (radius == 9) {
-        static int cuts[] = {7,5,4,3,2,1,1,0};
-        return (row < 8) ? cuts[row] : 0;
-    } else if (radius == 10) {
-        static int cuts[] = {7,5,4,3,2,1,1,0};
-        return (row < 8) ? cuts[row] : 0;
-    } else if (radius == 11 || radius == 12) {
-        static int cuts[] = {9,7,5,4,3,2,2,1,1,0,0};
-        return (row < 11) ? cuts[row] : 0;
-    } else if (radius == 13 || radius == 14) {
-        static int cuts[] = {11,8,7,5,4,3,3,2,1,1,1,0,0};
-        return (row < 13) ? cuts[row] : 0;
-    } else if (radius == 15 || radius == 16) {
-        static int cuts[] = {13,10,8,7,5,4,4,3,2,2,1,1,1,0,0};
-        return (row < 15) ? cuts[row] : 0;
-    } else {
-		//not pixel perfect, but it is rounded
-        if (row >= radius) return 0;
-        
-        // Calculate using circle equation
-        double y = static_cast<double>(radius - row - 1);
-        double discriminant = static_cast<double>(radius * radius) - (y * y);
-        
-        if (discriminant <= 0) return 0;
-        
-        double x = static_cast<double>(radius) - std::sqrt(discriminant);
-        int cut = static_cast<int>(x + 0.5) - 1;
-        
-        // Handle the tail end where cuts often stay at 1 for multiple rows
-        // This prevents premature jumps to 0
-        if (cut == 0 && row < radius - 1) {
-            double tail_y = static_cast<double>(radius - row);
-            if (tail_y <= 2.5) {
-                cut = 1;
-            }
-        }
-        
-        return (cut < 0) ? 0 : cut;
-    }
+void Graphics::_rrectComputeInsets(int r, std::vector<int16_t>& out) {
+	// circle of radius R = r+1 stepped like ovalfill (xr == yr == R): widest half width per row
+	const int R = r + 1;
+	std::vector<int> hw(R + 1, 0);
+	hw[0] = R;
+	const int sq = R * R;
+	int wx = 0, wy = R, xa = 0, ya = sq * 2 * R;
+	int thresh = sq / 4 - sq * R;
+	for (;;) {
+		thresh += xa + sq;
+		if (thresh >= 0) { ya -= sq * 2; thresh -= ya; wy--; }
+		xa += sq * 2;
+		wx++;
+		if (xa >= ya) break;
+		if (wy >= 0 && wy <= R && wx > hw[wy]) hw[wy] = wx;
+	}
+	wx = R; wy = 0; xa = sq * 2 * R; ya = 0;
+	thresh = sq / 4 - sq * R;
+	for (;;) {
+		thresh += ya + sq;
+		if (thresh >= 0) { xa -= sq * 2; thresh -= xa; wx--; }
+		ya += sq * 2;
+		wy++;
+		if (ya > xa) break;
+		if (ya == 0 && xa == 0) break;
+		if (wy >= 0 && wy <= R && wx > hw[wy]) hw[wy] = wx;
+	}
+	out.resize(r + 1);
+	for (int i = 0; i <= r; i++) {
+		int inset = R - hw[R - i];
+		out[i] = (int16_t)(inset < 0 ? 0 : inset);
+	}
+}
+
+static inline int rrectClampRadius(int w, int h, int r) {
+	int m = (w < h ? w : h) / 2 - 1;
+	if (r > m) r = m;
+	return r < 0 ? 0 : r;
 }
 
 void Graphics::rrect(int x, int y, int w, int h, int r) {
@@ -1431,66 +1466,26 @@ void Graphics::rrect(int x, int y, int w, int h, int r) {
 
 void Graphics::rrect(int x, int y, int w, int h, int r, uint8_t col) {
 	color(col);
-
-	// Pico 8 docs say: "The radius used is clamped to fall the range 0 .. min(width,height)/2."
-	int maxRadius = (w < h ? w : h) / 2;
-	if (r > maxRadius) {
-		r = maxRadius;
-	}
-	
-	// no radius: fall back to rect
-	if (r <= 0) {
-		this->rect(x, y, x + w - 1, y + h - 1, col);
-		return;
-	}
-
+	if (w <= 0 || h <= 0) return;
+	r = rrectClampRadius(w, h, r);
 	applyCameraToPoint(&x, &y);
-
+	const int16_t* ins = r > 0 ? _rrectInsets(r) : nullptr;
+	auto insetAt = [&](int row) -> int {
+		if (row < 0 || row >= h) return w; // outside: the whole row is open
+		int t = row < h - 1 - row ? row : h - 1 - row;
+		return (ins && t <= r) ? ins[t] : 0;
+	};
 	for (int row = 0; row < h; row++) {
-		int cutAmount = 0;
-		
-		if (row < r) {
-			//top half
-			if (r <= 5) {
-				cutAmount = r - 1 - row;
-			} else {
-				int yFromCorner = row;
-				int rSquared = r * r;
-				
-				int maxX = 0;
-				for (int testX = 0; testX < r; testX++) {
-					if (testX * testX + yFromCorner * yFromCorner <= rSquared) {
-						maxX = testX;
-					}
-				}
-				
-				cutAmount = r - 1 - maxX;
-			}
-		} else if (row >= h - r) {
-			// bottom half
-			int bottomRow = h - 1 - row;
-			if (r <= 5) {
-				cutAmount = r - 1 - bottomRow;
-			} else {
-				cutAmount = _getRRectCutAmount(r, bottomRow);
-			}
-		}
-		
-		if (cutAmount < 0) cutAmount = 0;
-		if (cutAmount * 2 >= w) cutAmount = (w - 1) / 2;
-		
-		int lineStart = x + cutAmount;
-		int lineEnd = x + w - 1 - cutAmount;
-		
-		if (lineStart <= lineEnd) {
-			if (row == 0 || row == h - 1) {
-				_private_h_line(lineStart, lineEnd, y + row);
-			} else {
-				_safeSetPixelFromPen(lineStart, y + row);
-				if (lineStart != lineEnd) {
-					_safeSetPixelFromPen(lineEnd, y + row);
-				}
-			}
+		int c = insetAt(row);
+		// a pixel is on the outline when one of its 4 neighbours is outside the shape
+		int e = std::max(insetAt(row - 1), insetAt(row + 1)) - 1;
+		if (e < c) e = c;
+		int x1 = x + c, x2 = x + w - 1 - c;
+		if (x + e >= x2 - (e - c)) {
+			_private_h_line(x1, x2, y + row);
+		} else {
+			_private_h_line(x1, x + e, y + row);
+			_private_h_line(x2 - (e - c), x2, y + row);
 		}
 	}
 }
@@ -1501,54 +1496,21 @@ void Graphics::rrectfill(int x, int y, int w, int h, int r) {
 
 void Graphics::rrectfill(int x, int y, int w, int h, int r, uint8_t col) {
 	color(col);
-
-	// Pico 8 docs say: "The radius used is clamped to fall the range 0 .. min(width,height)/2."
-	int maxRadius = (w < h ? w : h) / 2;
-	if (r > maxRadius) {
-		r = maxRadius;
-	}
-	
-	// no radius: fall back to rectfill
-	if (r <= 0) {
-		this->rectfill(x, y, x + w - 1, y + h - 1, col);
+	if (w <= 0 || h <= 0) return;
+	r = rrectClampRadius(w, h, r);
+	applyCameraToPoint(&x, &y);
+	if (r == 0) {
+		for (int row = 0; row < h; row++) _private_h_line(x, x + w - 1, y + row);
 		return;
 	}
-
-	applyCameraToPoint(&x, &y);
-
+	const int16_t* ins = _rrectInsets(r);
 	for (int row = 0; row < h; row++) {
-		int cutAmount = 0;
-		
-		if (row < r) {
-			//top half
-			if (r <= 5) {
-				// Small radius appear to be a simple stepping pattern
-				cutAmount = r - 1 - row;
-			} else {
-				// Large radius: use pixel perfect look ups with fallback
-				cutAmount = _getRRectCutAmount(r, row);
-			}
-		} else if (row >= h - r) {
-			//bottom half
-			int bottomRow = h - 1 - row;
-			if (r <= 5) {
-				cutAmount = r - 1 - bottomRow;
-			} else {
-				cutAmount = _getRRectCutAmount(r, bottomRow);
-			}
-		}
-		
-		if (cutAmount < 0) cutAmount = 0;
-		if (cutAmount * 2 >= w) cutAmount = (w - 1) / 2;
-		
-		int lineStart = x + cutAmount;
-		int lineEnd = x + w - 1 - cutAmount;
-		
-		if (lineStart <= lineEnd) {
-			_private_h_line(lineStart, lineEnd, y + row);
-		}
+		int t = row < h - 1 - row ? row : h - 1 - row;
+		int c = t <= r ? ins[t] : 0;
+		_private_h_line(x + c, x + w - 1 - c, y + row);
 	}
 }
+
 
 fix32 Graphics::fillp(fix32 pat) {
 	int32_t prev = (_memory->drawState.fillPattern[0] << 16)
