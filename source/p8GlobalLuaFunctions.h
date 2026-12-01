@@ -554,9 +554,11 @@ function __z8_run_cart(cart_code)
                 if _draw then
                     -- a 60 fps cart that cannot keep up keeps updating every frame; the host
                     -- may make this _draw a dry run (no pixels drawn, cart code still runs,
-                    -- so state advanced in _draw keeps real-time speed)
-                    if (_update60 and __f08_skipdraw) __f08_skipdraw()
-                    _draw()
+                    -- so state advanced in _draw keeps real-time speed), or skip it entirely
+                    -- when it returns true (dry runs that cost as much as drawing: Dank Tomb)
+                    if not (_update60 and __f08_skipdraw and __f08_skipdraw()) then
+                        _draw()
+                    end
                     yield()
                 else
                     yield()

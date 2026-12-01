@@ -1,6 +1,7 @@
 // FAKE-08 host for the Sony PSP (native pspsdk: sceGu, sceCtrl, sceAudio SRC channel).
 // Notes on design decisions are in PSP_PORT.md at the repository root.
 
+#include "pspurp_remote.h"
 #include <pspkernel.h>
 #include <pspdisplay.h>
 #include <pspgu.h>
@@ -201,14 +202,18 @@ int psp_tick_drew = -1;
 // move things in _draw (Feathered Escape's saws) used to run those in slow motion when whole
 // _draw calls were skipped. The default 3 keeps the game speed right on the real PSP at >= 15
 // drawn fps (Dank Tomb's _draw alone takes about two frames there).
+// Dry runs only pay off when the cart's _draw is mostly pixel work. When its Lua itself is the cost
+// (Dank Tomb: a dry _draw ~34 ms vs ~38 ms drawn, so the game fell to 30 ticks/s), pspmain measures
+// both and sets psp_dry_mode = 0: late _draw calls are then skipped entirely again (returns true).
 extern int g_dry_draw;
+int psp_dry_mode = 1;
 extern "C++" int psp_lua_skipdraw(lua_State* L) {
 	bool skip = tick_late && skipped_run < max_skip;
-	g_dry_draw = skip ? 1 : 0;
+	g_dry_draw = skip && psp_dry_mode ? 1 : 0;
 	psp_tick_drew = skip ? 0 : 1;
 	skipped_run = skip ? skipped_run + 1 : 0;
 	if (skip) psp_stats.cart_draw_skips++;
-	lua_pushboolean(L, skip);
+	lua_pushboolean(L, skip && !psp_dry_mode);
 	return 1;
 }
 volatile int psp_exit_requested = 0;
@@ -305,6 +310,7 @@ void Host::forceStretch(StretchOption newStretch) {
 InputState_t Host::scanInput() {
 	SceCtrlData pad;
 	sceCtrlPeekBufferPositive(&pad, 1);
+	pspurp_remote_apply(&pad);   /* PSPURP developer mode: buttons / stick sent from the PC (press.sh, stick.sh) */
 	unsigned int b = pad.Buttons;
 	int ax = (int)pad.Lx - 128, ay = (int)pad.Ly - 128;
 	if (ax < -STICK_DEAD) b |= PSP_CTRL_LEFT;

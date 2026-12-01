@@ -20,7 +20,7 @@ static int hl_frame = 0;
 int psp_lua_skipdraw(lua_State* L) {
     bool skip = getenv("HL_DRY") && (hl_frame % 4) != 0;
     g_dry_draw = skip;
-    lua_pushboolean(L, skip);
+    lua_pushboolean(L, 0);   // dry run, never a full skip (the PSP host may return 1: see PspHost.cpp)
     return 1;
 }
 #endif

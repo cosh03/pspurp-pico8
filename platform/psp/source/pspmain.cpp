@@ -177,6 +177,7 @@ static std::string read_launch_file(const std::string& dir) {
 }
 
 extern int g_dry_draw;
+extern int psp_dry_mode;
 int main(int argc, char* argv[]) {
 	// 333 MHz before anything else (the default is 222 MHz)
 	scePowerSetClockFrequency(333, 333, 166);
@@ -275,6 +276,22 @@ int main(int argc, char* argv[]) {
 		// cost of a frame with and without _draw (60 fps carts); audio preemption included
 		if (psp_tick_drew == 1) { upd_draw_us += step_us; upd_draw_n++; }
 		else if (psp_tick_drew == 0) { upd_only_us += step_us; upd_only_n++; }
+		{	// dry runs vs full skips: decided once per session from the first 120 dry + 40 drawn steps
+			static uint64_t dry_us, full_us;
+			static uint32_t dry_n, full_n;
+			static bool decided;
+			if (!decided && psp_dry_mode) {
+				if (psp_tick_drew == 1) { full_us += step_us; full_n++; }
+				else if (psp_tick_drew == 0) { dry_us += step_us; dry_n++; }
+				if (dry_n >= 120 && full_n >= 40) {
+					decided = true;
+					uint32_t d = (uint32_t)(dry_us / dry_n), f = (uint32_t)(full_us / full_n);
+					if (d * 2 > f) psp_dry_mode = 0;   // a dry _draw costs over half a drawn one
+					Logger_Write("skipdraw: dry step %u us, drawn step %u us -> %s\n", d, f, psp_dry_mode ? "dry runs" : "full skips");
+					lr_printf("skipdraw", "dry_us=%u drawn_us=%u mode=%s", d, f, psp_dry_mode ? "dry" : "skip");
+				}
+			}
+		}
 		host->changeStretch(); // Select, seen by the cart's last button scan
 
 		if (direct) {
