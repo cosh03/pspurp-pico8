@@ -112,4 +112,5 @@ and is not part of this repo.
 ## License
 
 MIT, the same as upstream FAKE-08: see [LICENSE.MD](LICENSE.MD), which also lists the third-party parts
-(MIT, WTFPL 2, zlib, and a few CC BY-SA 3.0 lines in `graphics.cpp`). The PSP changes are MIT too.
+(MIT, WTFPL 2, zlib, and a few CC BY-SA 3.0 lines in `graphics.cpp`). The PSP changes are MIT too,
+Copyright (c) 2026 PSPURP contributors; upstream copyright notices are unchanged.
