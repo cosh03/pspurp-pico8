@@ -31,6 +31,7 @@
 #include "psp_platform.h"
 #include "psp_exec.h"
 #include "lastrun.h"
+#include "pspurp_remote.h"
 
 PSP_MODULE_INFO("FAKE08", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
@@ -215,6 +216,10 @@ int main(int argc, char* argv[]) {
 			gname = sl != std::string::npos ? cart.substr(sl + 1) : cart;
 		}
 		lr_start((gdir + "/lastrun.log").c_str(), "pico8", VER_STR " " PSP_GIT_VERSION, gname.c_str(), gdir.c_str(), return_path);
+		{	// developer mode: the game id (its folder name) in host0:/pspurp-status
+			size_t sl = gdir.find_last_of('/');
+			pspurp_remote_set_game((sl != std::string::npos ? gdir.substr(sl + 1) : gdir).c_str(), "pico8");
+		}
 		lr_printf("mem", "free_kb=%u max_kb=%u total_kb=%u heap_kb=%u", (unsigned)sceKernelTotalFreeMemSize() / 1024,
 		          (unsigned)sceKernelMaxFreeMemSize() / 1024, lr_heap_kb_value() + (unsigned)sceKernelTotalFreeMemSize() / 1024, lr_heap_kb_value());
 	}

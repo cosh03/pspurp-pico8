@@ -29,7 +29,7 @@ LDFLAGS = -Wl,-u,sceKernelCreateLwMutex,-u,sceKernelDeleteLwMutex,-u,sceKernelLo
           -Wl,-u,sceKernelReceiveMsgPipe,-u,sceKernelTryReceiveMsgPipe,-u,sceKernelReferMsgPipeStatus \
           -Wl,-u,sceKernelUtilsMt19937Init,-u,sceKernelUtilsMt19937UInt,-u,sceKernelLibcGettimeofday \
           -Wl,--wrap=exit,--wrap=abort
-LIBS = -lstdc++ -lpspgu -lpspaudio -lpspctrl -lpsppower -lpsprtc -lm
+LIBS = -lstdc++ -lpspgu -lpspaudio -lpspctrl -lpspusb -lpsppower -lpsprtc -lm
 
 EXTRA_TARGETS = EBOOT.PBP
 PSP_EBOOT_TITLE = PSPURP PICO-8

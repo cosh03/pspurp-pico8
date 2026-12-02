@@ -1,5 +1,5 @@
 /* PSPURP remote input for the developer "PC control" mode. MIT.
- * Canonical copy: pspurp-launcher/src/pspurp_remote.{c,h}. Copies: pspurp-menu/src, fake08-psp platform/psp/source, ags-psp
+ * Canonical copy: pspurp-launcher/src/pspurp_remote.{c,h}. Copies: pspurp-menu/src, ags-psp
  * Engine/platform/psp, lovewrap-psp native/src. Keep them identical. */
 #ifndef PSPURP_REMOTE_H
 #define PSPURP_REMOTE_H
@@ -22,6 +22,12 @@ unsigned pspurp_remote_buttons(void);
 int pspurp_remote_launch(char *id, int len);
 /* 1 while the poller runs (developer mode with dev.txt) */
 int pspurp_remote_active(void);
+/* owner detection (see pspurp_remote.c): what runs (game id or "launcher") and who writes the status */
+void pspurp_remote_set_game(const char *id, const char *writer);
+/* where "start" / "stop (10 s idle)" lines go when lr_line (players' lastrun.log) is not linked */
+void pspurp_remote_set_log(void (*fn)(const char *));
+/* ms since the owner's last real input (0xFFFFFFFF = none yet) */
+unsigned pspurp_remote_owner_ms(void);
 /* the menu plugin: no I/O around sleep */
 void pspurp_remote_pause(int paused);
 
