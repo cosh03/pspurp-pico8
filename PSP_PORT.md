@@ -73,8 +73,9 @@ saves), optional `psp.ini` with `maxskip=N` (see below).
 ## Build
 
 pspdev toolchain (GCC 15, same as the EasyRPG port). `platform/psp/sync.sh` (laptop) rsyncs to
-moonfall (`~/psp-easyrpg/fake08`, -j10) or, if unreachable, the server
-(`/mnt/coshdata/psp-easyrpg/fake08`, -j4), runs `build.sh`, fetches `EBOOT.PBP` + `fake08.elf`.
+the build host (`BUILD_HOST`, `<workspace>/fake08`) or, if unreachable, an optional `FALLBACK_HOST`,
+runs `build.sh`, fetches `EBOOT.PBP` + `fake08.elf`. Hosts, workspace and job counts live in the
+untracked `local.env` at the repo root (copy `local.env.example`).
 `build.sh` runs `check-imports.py`; it must print "89 stubs, each in exactly one library".
 Makefile flags: `-O2 -g -G0 -fwrapv -DZ8LUA_WRAPV`; the link uses the `-Wl,-u,<ThreadMan/Utils
 funcs>` import-table fix from the EasyRPG port (libc/pthread pull those stubs in a later link pass,
@@ -184,7 +185,7 @@ with roughly 30-35 drawn fps (was 34-55 ticks/s, 19-27 draws/s); this needs hard
 
 Tools: `tools/headless/` (native runner with stub host, fixed RNG seed, frame hashes; build.sh),
 `tools/roomtest.sh` (emulator: walk out of the first room), `tools/audiocmp/` (F08_RATESHIFT=1
-compares the 11 kHz synth). callgrind (valgrind) is installed on moonfall.
+compares the 11 kHz synth). callgrind (valgrind) is installed on the build host.
 
 ## Round 3 (2026-11-29): hardware test 2 + button repeat bug
 
@@ -233,7 +234,7 @@ Checked in PPSSPP: Into Ruins starter -> main cart -> gameplay (moves, no error)
 - `-fwrapv` instead of `optimize("O0")` (see above); `print()` allocations.
 
 ## Testing in the emulator
-On moonfall (laptop runs no emulator): `platform/psp/tools/emutest.sh <localdir> [prof]` copies
+On the build host (laptop runs no emulator): `platform/psp/tools/emutest.sh <localdir> [prof]` copies
 the EBOOT to `ms/PSP/GAME/PSPURP-PICO8`, runs `tools/play2.sh` (Xvfb :78) there, starts Dank Tomb
 from the picker, walks, and prints the stats lines and the average drawn fps.
 `tools/rplay.sh` runs any key script. `tools/symprof.py` symbolises `prof.mjs` samples.
@@ -241,7 +242,7 @@ Emulator memstick root `ms0:/` = `emu-home2/.config/ppsspp` (test carts in `PICO
 `ms0:/PSP` links to `ms/PSP`.
 
 ## Left to do
-- Real-hardware numbers (hwtest kit `~/psp-easyrpg/hwtest-pico8`): read the `stats:` lines in
+- Real-hardware numbers (hwtest kit `<workspace>/hwtest-pico8`): read the `stats:` lines in
   `pico.log`.
 - Pause-menu "exit to settings" and FAKE-08's other screen modes 5-7 (mirroring) are not done
   (upstream doesn't do them on 3DS either).

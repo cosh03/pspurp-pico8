@@ -60,3 +60,6 @@ platform/psp/.chk/
 platform/psp/EBOOT.PBP
 platform/psp/PARAM.SFO
 platform/psp/fake08_strip.elf
+
+# machine-specific settings for the PSP scripts (see local.env.example)
+local.env
