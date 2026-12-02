@@ -256,28 +256,49 @@ Host::Host(int, int) {
 
 void Host::setPlatformParams(int, int, uint32_t, uint32_t, uint32_t, std::string, std::string, std::string) {}
 
-// Called by main with the game folder (direct launch only). Masks are built once here, never per frame.
-void psp_load_controls(const char* game_dir) {
+// Called by main with the game folder (direct launch only), and again (reload) when the HOME menu signals new
+// controls (stage 3, live). Masks are built here, never per frame.
+static char ctl_dir[256];
+static unsigned int ctl_block = 0;   // after a reload: PSP inputs held at the swap, ignored until let go
+static void build_controls(const char* game_dir, bool reload) {
 	static pspurp_controls c;
-	if (!pspurp_controls_load(&c, game_dir, "pico8")) return;
 	static const char* const keys[7] = { "left", "right", "up", "down", "o", "x", "pause" };
-	ctl_active = true;
-	ctl_stretch = 0;
-	for (int i = 0; i < PCTL_N; i++) {
-		const char* v = c.act[i];
-		pspurp_action a;
-		while (pspurp_action_next(&v, &a)) {
-			if (!strcmp(a.kind, "p8")) {
-				for (int k = 0; k < 7; k++) if (pctl_strieq(a.arg, keys[k])) ctl_p8[k] |= pspurp_ctl_masks[i];
-			} else if (!strcmp(a.kind, "sys") && pctl_strieq(a.arg, "stretch")) ctl_stretch |= pspurp_ctl_masks[i];
+	ctl_active = false;
+	ctl_stick = true;
+	ctl_stretch = PSP_CTRL_SELECT;
+	memset(ctl_p8, 0, sizeof ctl_p8);
+	bool have = pspurp_controls_load(&c, game_dir, "pico8") != 0;
+	if (have) {
+		ctl_active = true;
+		ctl_stretch = 0;
+		for (int i = 0; i < PCTL_N; i++) {
+			const char* v = c.act[i];
+			pspurp_action a;
+			while (pspurp_action_next(&v, &a)) {
+				if (!strcmp(a.kind, "p8")) {
+					for (int k = 0; k < 7; k++) if (pctl_strieq(a.arg, keys[k])) ctl_p8[k] |= pspurp_ctl_masks[i];
+				} else if (!strcmp(a.kind, "sys") && pctl_strieq(a.arg, "stretch")) ctl_stretch |= pspurp_ctl_masks[i];
+			}
 		}
+		ctl_stick = !pctl_strieq(c.stick, "off") && !pctl_strieq(c.stick, "none");
+		char line[200];
+		snprintf(line, sizeof line, "preset=%s stick=%s L=%x R=%x U=%x D=%x O=%x X=%x pause=%x stretch=%x", c.preset,
+		         ctl_stick ? "dpad" : "off", ctl_p8[0], ctl_p8[1], ctl_p8[2], ctl_p8[3], ctl_p8[4], ctl_p8[5], ctl_p8[6], ctl_stretch);
+		Logger_Write("controls.cfg: %s\n", line);
+		lr_line("controls", line);
 	}
-	ctl_stick = !pctl_strieq(c.stick, "off") && !pctl_strieq(c.stick, "none");
-	char line[200];
-	snprintf(line, sizeof line, "preset=%s stick=%s L=%x R=%x U=%x D=%x O=%x X=%x pause=%x stretch=%x", c.preset,
-	         ctl_stick ? "dpad" : "off", ctl_p8[0], ctl_p8[1], ctl_p8[2], ctl_p8[3], ctl_p8[4], ctl_p8[5], ctl_p8[6], ctl_stretch);
-	Logger_Write("controls.cfg: %s\n", line);
-	lr_line("controls", line);
+	if (reload) {
+		char line[128];
+		snprintf(line, sizeof line, "controls: reloaded (preset %s)", have ? c.preset : "built-in");
+		Logger_Write("%s\n", line);
+		lr_line("note", line);
+	}
+}
+
+void psp_load_controls(const char* game_dir) {
+	build_controls(game_dir, false);
+	snprintf(ctl_dir, sizeof ctl_dir, "%s", game_dir);
+	pspurp_controls_watch(game_dir);
 }
 
 // ms0:/PSP/PSPURP/players.txt (written by the PSPURP launcher, may be missing): key=value lines.
@@ -386,12 +407,17 @@ InputState_t Host::scanInput() {
 	SceCtrlData pad;
 	sceCtrlPeekBufferPositive(&pad, 1);
 	pspurp_remote_apply(&pad);   /* PSPURP developer mode: buttons / stick sent from the PC (press.sh, stick.sh) */
+	if (ctl_dir[0] && pspurp_controls_changed()) {   // the HOME menu saved new controls (stage 3): re-apply now
+		build_controls(ctl_dir, true);
+		ctl_block = ~0u;   // everything held now reads as released until let go (no stuck or phantom press)
+	}
 	unsigned int b = pad.Buttons;
 	int ax = ctl_stick ? (int)pad.Lx - 128 : 0, ay = ctl_stick ? (int)pad.Ly - 128 : 0;
 	if (ax < -STICK_DEAD) b |= PSP_CTRL_LEFT;
 	if (ax > STICK_DEAD) b |= PSP_CTRL_RIGHT;
 	if (ay < -STICK_DEAD) b |= PSP_CTRL_UP;
 	if (ay > STICK_DEAD) b |= PSP_CTRL_DOWN;
+	if (ctl_block) { ctl_block &= b; b &= ~ctl_block; }
 	pad_prev = pad_now;
 	pad_now = b;
 	unsigned int down = pad_now & ~pad_prev;
