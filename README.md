@@ -1,3 +1,10 @@
+> **PSPURP fork: PICO-8 on PSP.** This branch adds a native PlayStation Portable port of FAKE-08 used by
+> [PSPURP](https://pspurp.quire-studio.com), the PSP Ultimate Revival Project: play PICO-8 carts on a
+> custom firmware PSP (PSP homebrew, tested on real hardware). PSP docs, build steps and credits:
+> **[PSP.md](PSP.md)**; technical notes: [PSP_PORT.md](PSP_PORT.md). Desktop app:
+> [cosh03/pspurp](https://github.com/cosh03/pspurp). Original project:
+> [jtothebell/fake-08](https://github.com/jtothebell/fake-08). Everything below is upstream's README.
+
 # fake-08
 
 A Pico 8 player for homebrew consoles. Not related to or supported by Lexaloffle Software. [Latest release](https://github.com/jtothebell/fake-08/releases) includes releases for Nintendo 3DS, Nintendo Switch, Sony PS Vita, Nintendo Wii U, the Miyoo CFW for bittboy and similar consoles, and the Miyoo Mini. If you are feeling extra brave, you can also download build aftifacts from the latest CI runs in the [Actions section](https://github.com/jtothebell/fake-08/actions)
