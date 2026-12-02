@@ -5,7 +5,7 @@ of [FAKE-08](https://github.com/jtothebell/fake-08), the open-source PICO-8 comp
 jtothebell. PSP homebrew, tested on real hardware. Not related to or supported by Lexaloffle Software;
 PICO-8 itself is not needed.
 
-This file documents the PSP branch of [cosh03/fake-08](https://github.com/cosh03/fake-08/tree/psp).
+This file documents the PSP branch of [cosh03/pspurp-pico8](https://github.com/cosh03/pspurp-pico8/tree/psp).
 The rest of the repository is upstream FAKE-08 (see [README.md](README.md)). Detailed technical notes
 (architecture, performance rounds, hardware results) are in **[PSP_PORT.md](PSP_PORT.md)**.
 
@@ -21,14 +21,14 @@ player and comes back when you quit. Website: **https://pspurp.quire-studio.com*
 | Desktop app (Windows/Linux) | [cosh03/pspurp](https://github.com/cosh03/pspurp) |
 | PSP cover launcher | [cosh03/pspurp-launcher](https://github.com/cosh03/pspurp-launcher) |
 | HOME-menu plugin (PRO/ARK) | [cosh03/pspurp-menu](https://github.com/cosh03/pspurp-menu) |
-| RPG Maker 2000/2003 (EasyRPG Player fork) | [cosh03/Player, branch psp-pspurp](https://github.com/cosh03/Player/tree/psp-pspurp) |
-| PICO-8 (FAKE-08 fork) | [cosh03/fake-08, branch psp](https://github.com/cosh03/fake-08/tree/psp) |
+| RPG Maker 2000/2003 (EasyRPG Player fork) | [cosh03/pspurp-easyrpg, branch psp-pspurp](https://github.com/cosh03/pspurp-easyrpg/tree/psp-pspurp) |
+| PICO-8 (FAKE-08 fork) | [cosh03/pspurp-pico8, branch psp](https://github.com/cosh03/pspurp-pico8/tree/psp) |
 | TIC-80 | [cosh03/pspurp-tic80](https://github.com/cosh03/pspurp-tic80) |
 | LÖVE (love2d) | [cosh03/pspurp-love](https://github.com/cosh03/pspurp-love) |
 | Bitsy | [cosh03/pspurp-bitsy](https://github.com/cosh03/pspurp-bitsy) |
 | Adventure Game Studio (AGS fork) | [cosh03/pspurp-ags, branch psp](https://github.com/cosh03/pspurp-ags/tree/psp) |
 | GBA/GB/GBC/NES via RetroArch | [cosh03/pspurp-retro](https://github.com/cosh03/pspurp-retro) |
-| PSPLink fork (USB debugging) | [cosh03/psplinkusb, branch pspurp](https://github.com/cosh03/psplinkusb/tree/pspurp) |
+| PSPLink fork (USB debugging) | [cosh03/pspurp-psplink, branch pspurp](https://github.com/cosh03/pspurp-psplink/tree/pspurp) |
 | Community backend | [cosh03/pspurp-community](https://github.com/cosh03/pspurp-community) |
 
 Most people never build this repo: the PSPURP app ships a tested build and installs it on the Memory
@@ -92,7 +92,7 @@ and is not part of this repo.
 
 - **PPSSPP:** good for correctness, but it runs about 1.8x faster than hardware and allows unaligned
   memory access; check speed on a real PSP. `platform/psp/tools/` has our emulator scripts.
-- **Hardware with PSPLink:** the [PSPURP PSPLink fork](https://github.com/cosh03/psplinkusb/tree/pspurp)
+- **Hardware with PSPLink:** the [PSPURP PSPLink fork](https://github.com/cosh03/pspurp-psplink/tree/pspurp)
   runs the EBOOT over USB; resolve crash addresses with `psp-addr2line -e fake08.elf`.
 - Upstream's unit tests: `test/` (host build, see upstream docs).
 
