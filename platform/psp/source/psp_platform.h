@@ -17,6 +17,7 @@ extern int psp_tick_drew; // set by __f08_skipdraw: 1 = this tick runs _draw, 0 
 extern volatile int psp_exit_requested;
 extern std::string psp_eboot_dir;
 
+void psp_load_controls(const char* game_dir);
 void psp_audio_lock();
 void psp_audio_unlock();
 void psp_audio_shutdown();

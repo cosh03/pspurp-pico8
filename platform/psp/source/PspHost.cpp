@@ -3,6 +3,7 @@
 
 #include "pspurp_remote.h"
 #include "pspurp_flip.h"
+#include "pspurp_controls.h"
 #include <pspkernel.h>
 #include <pspdisplay.h>
 #include <pspgu.h>
@@ -68,6 +69,11 @@ unsigned int pad_now = 0, pad_prev = 0;
 // usual jump/confirm), Circle/Square = ❎, Triangle = 🅾️.
 bool buttons_match = true;
 const int STICK_DEAD = 48; // of 128
+// Per-game controls.cfg (PSPURP, docs/CONTROLS.md in pspurp-launcher). ctl_active: the game has one; then
+// ctl_p8[k] = PSP buttons that press PICO-8 button k (0 left 1 right 2 up 3 down 4 O 5 X 6 pause), ctl_stretch =
+// buttons that cycle the stretch mode, ctl_stick = 0 when the stick is off. Without a file: today's layout.
+static bool ctl_active = false, ctl_stick = true;
+static unsigned int ctl_p8[7], ctl_stretch = PSP_CTRL_SELECT;
 
 // ---- audio ----------------------------------------------------------------------------------
 // PICO-8 synthesises at 22050 Hz; psp.ini audiorate=11025 halves the synth work. The hardware
@@ -169,6 +175,10 @@ void audio_stop() {
 
 uint8_t to_p8(unsigned int b) {
 	uint8_t r = 0;
+	if (ctl_active) {
+		for (int k = 0; k < 7; k++) if (b & ctl_p8[k]) r |= 1 << k;
+		return r;
+	}
 	if (b & PSP_CTRL_LEFT) r |= P8_KEY_LEFT;
 	if (b & PSP_CTRL_RIGHT) r |= P8_KEY_RIGHT;
 	if (b & PSP_CTRL_UP) r |= P8_KEY_UP;
@@ -246,6 +256,30 @@ Host::Host(int, int) {
 
 void Host::setPlatformParams(int, int, uint32_t, uint32_t, uint32_t, std::string, std::string, std::string) {}
 
+// Called by main with the game folder (direct launch only). Masks are built once here, never per frame.
+void psp_load_controls(const char* game_dir) {
+	static pspurp_controls c;
+	if (!pspurp_controls_load(&c, game_dir, "pico8")) return;
+	static const char* const keys[7] = { "left", "right", "up", "down", "o", "x", "pause" };
+	ctl_active = true;
+	ctl_stretch = 0;
+	for (int i = 0; i < PCTL_N; i++) {
+		const char* v = c.act[i];
+		pspurp_action a;
+		while (pspurp_action_next(&v, &a)) {
+			if (!strcmp(a.kind, "p8")) {
+				for (int k = 0; k < 7; k++) if (pctl_strieq(a.arg, keys[k])) ctl_p8[k] |= pspurp_ctl_masks[i];
+			} else if (!strcmp(a.kind, "sys") && pctl_strieq(a.arg, "stretch")) ctl_stretch |= pspurp_ctl_masks[i];
+		}
+	}
+	ctl_stick = !pctl_strieq(c.stick, "off") && !pctl_strieq(c.stick, "none");
+	char line[200];
+	snprintf(line, sizeof line, "preset=%s stick=%s L=%x R=%x U=%x D=%x O=%x X=%x pause=%x stretch=%x", c.preset,
+	         ctl_stick ? "dpad" : "off", ctl_p8[0], ctl_p8[1], ctl_p8[2], ctl_p8[3], ctl_p8[4], ctl_p8[5], ctl_p8[6], ctl_stretch);
+	Logger_Write("controls.cfg: %s\n", line);
+	lr_line("controls", line);
+}
+
 // ms0:/PSP/PSPURP/players.txt (written by the PSPURP launcher, may be missing): key=value lines.
 static void read_players_txt() {
 	if (FILE* f = fopen("ms0:/PSP/PSPURP/players.txt", "r")) {
@@ -256,6 +290,7 @@ static void read_players_txt() {
 		}
 		fclose(f);
 	}
+	if (ctl_active) { lr_line("pico8_buttons", "controls.cfg"); return; }   // the game's controls.cfg wins
 	const char* mode = buttons_match ? "match" : "primary";
 	Logger_Write("pico8_buttons=%s (%s)\n", mode,
 	             buttons_match ? "cross=X circle=O square=O triangle=X" : "cross=O circle=X square=X triangle=O");
@@ -352,7 +387,7 @@ InputState_t Host::scanInput() {
 	sceCtrlPeekBufferPositive(&pad, 1);
 	pspurp_remote_apply(&pad);   /* PSPURP developer mode: buttons / stick sent from the PC (press.sh, stick.sh) */
 	unsigned int b = pad.Buttons;
-	int ax = (int)pad.Lx - 128, ay = (int)pad.Ly - 128;
+	int ax = ctl_stick ? (int)pad.Lx - 128 : 0, ay = ctl_stick ? (int)pad.Ly - 128 : 0;
 	if (ax < -STICK_DEAD) b |= PSP_CTRL_LEFT;
 	if (ax > STICK_DEAD) b |= PSP_CTRL_RIGHT;
 	if (ay < -STICK_DEAD) b |= PSP_CTRL_UP;
@@ -360,7 +395,7 @@ InputState_t Host::scanInput() {
 	pad_prev = pad_now;
 	pad_now = b;
 	unsigned int down = pad_now & ~pad_prev;
-	stretchKeyPressed = (down & PSP_CTRL_SELECT) != 0;
+	stretchKeyPressed = (down & ctl_stretch) != 0;
 	// L + R + Start: quit like HOME (same exit path, also usable where HOME is not)
 	const unsigned int quit_combo = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_START;
 	if ((pad_now & quit_combo) == quit_combo) psp_exit_requested = 1;

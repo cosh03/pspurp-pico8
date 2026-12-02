@@ -208,8 +208,9 @@ int main(int argc, char* argv[]) {
 	if (!strcmp(return_path, "none")) return_path[0] = 0;
 	const bool direct = !cart.empty();
 
+	std::string gdir = psp_eboot_dir;
 	{	// lastrun.log next to the cart (the game folder), else next to the EBOOT
-		std::string gdir = psp_eboot_dir, gname = "FAKE-08";
+		std::string gname = "FAKE-08";
 		if (direct) {
 			size_t sl = cart.find_last_of('/');
 			if (sl != std::string::npos) gdir = cart.substr(0, sl);
@@ -230,6 +231,7 @@ int main(int argc, char* argv[]) {
 	Audio* audio = new Audio(memory);
 
 	Logger_Initialize(host->logFilePrefix());
+	if (direct) psp_load_controls(gdir.c_str());   // the game's controls.cfg (PSPURP), before oneTimeSetup
 	Logger_Write("FAKE-08 PSP: argv0=%s cart=%s return=%s\n", argc > 0 ? argv[0] : "", cart.c_str(), return_path);
 #ifdef PSP_COUNT_OPS
 	{ // calibration: 10M iterations of a 4-instruction loop
