@@ -1,3 +1,5 @@
+<p align="center"><a href="https://github.com/cosh03/pspurp"><img src="https://raw.githubusercontent.com/cosh03/pspurp/main/assets/brand/pspurp-logo-horizontal-2x.png" width="568" alt="PSPURP – PSP Ultimate Revival Project"></a></p>
+
 # PSPURP – FAKE-08 PICO-8 player for PSP
 
 **PICO-8 on PSP.** Play PICO-8 carts (`.p8` and `.p8.png`) on a custom firmware PSP with a native PSP port
