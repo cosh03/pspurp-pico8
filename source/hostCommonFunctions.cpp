@@ -1,3 +1,7 @@
+#ifdef __PSP__
+#include "../platform/psp/source/cardfile.h"
+#include <string.h>
+#endif
 #include <string>
 
 #include "host.h"
@@ -186,7 +190,12 @@ void Host::saveSettingsIni(){
 
     std::string iniPath = _logFilePrefix + "settings.ini";
 
+#ifdef __PSP__
+    card_write_file(iniPath.c_str(), settingsIniStr.data(), (int)settingsIniStr.size());   // card-safe (cardfile.c)
+    FILE * file = NULL;
+#else
     FILE * file = fopen(iniPath.c_str(), "w");
+#endif
     if( file != NULL ) {
 		//Initialize data
         fprintf(file, "%s", settingsIniStr.c_str());
@@ -202,10 +211,19 @@ std::string Host::getCartDataFile(std::string cartDataKey) {
 }
 
 std::string Host::getCartDataFileContents(std::string cartDataKey) {
+#ifdef __PSP__
+    int plen = 0;   // a deferred save is newer than the file on the card
+    if (const char *pd = card_pending_data(getCartDataFile(cartDataKey).c_str(), &plen)) return std::string(pd, plen);
+#endif
     return get_file_contents(getCartDataFile(cartDataKey));
 }
 
 void Host::saveCartData(std::string cartDataKey, std::string contents) {
+#ifdef __PSP__
+    // card-safe: not asleep, not below the memory floor, one card writer; else kept in RAM and retried (cardfile.c)
+    card_write_file(getCartDataFile(cartDataKey).c_str(), contents.data(), (int)strlen(contents.c_str()));
+    return;
+#endif
     FILE * file = fopen(getCartDataFile(cartDataKey).c_str(), "w");
     if( file != NULL ) {
 		//Initialize data
@@ -237,6 +255,14 @@ size_t Host::getFileContents(std::string fileName, char* buffer) {
 
 void Host::writeBufferToFile(std::string fileName, char* buffer, size_t length) {
 	std::string absPath = _logFilePrefix + "cdata/" + fileName;
+#ifdef __PSP__
+	{   // card-safe (cardfile.c): the same bytes as below (size_t length, then the buffer)
+		std::string b((const char *)&length, sizeof(length));
+		b.append(buffer, length);
+		card_write_file(absPath.c_str(), b.data(), (int)b.size());
+		return;
+	}
+#endif
     FILE * file = fopen(absPath.c_str(), "w");
     if( file != NULL ) {
 		//Initialize data

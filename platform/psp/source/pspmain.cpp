@@ -31,6 +31,7 @@
 #include "psp_platform.h"
 #include "psp_exec.h"
 #include "lastrun.h"
+#include "cardfile.h"
 #include "pspurp_remote.h"
 
 PSP_MODULE_INFO("FAKE08", 0, 1, 0);
@@ -144,9 +145,19 @@ static int home_watchdog(SceSize, void*) {
 	psp_leave("home");
 }
 
+// Sleep (power switch / auto-sleep): no card write may run across it (HW 2026-12-04: a write across a suspend + wake
+// lost the card's whole free space). lr_suspend takes the card locks, syncs and keeps them until resume + 500 ms.
+static int power_callback(int, int flags, void*) {
+	if (flags & (PSP_POWER_CB_SUSPENDING | PSP_POWER_CB_STANDBY)) lr_suspend(1);
+	else if (flags & PSP_POWER_CB_RESUME_COMPLETE) lr_suspend(0);
+	return 0;
+}
 static int callback_thread(SceSize, void*) {
 	int cbid = sceKernelCreateCallback("f08 exit", exit_callback, nullptr);
 	sceKernelRegisterExitCallback(cbid);
+	int pcb = sceKernelCreateCallback("f08 power", power_callback, nullptr);
+	if (scePowerRegisterCallback(-1, pcb) < 0)
+		for (int slot = 0; slot < 16; slot++) if (scePowerRegisterCallback(slot, pcb) >= 0) break;
 	sceKernelSleepThreadCB();
 	return 0;
 }
@@ -280,6 +291,7 @@ int main(int argc, char* argv[]) {
 		// Audio state (sfx/music) is changed by the cart; the mixer thread must not run meanwhile
 		// No audio lock around the whole step (it took 35-60 ms on the PSP and starved the
 		// mixer): sfx()/music()/reset take the lock themselves (AudioLock in Audio.cpp)
+		card_write_retry(0);   // memory floor poll + deferred cartdata / settings writes (cardfile.c)
 		psp_tick_drew = -1;
 		uint32_t step0 = sceKernelGetSystemTimeLow();
 		vm->Step();
@@ -365,6 +377,8 @@ int main(int argc, char* argv[]) {
 	psp_audio_shutdown(); // stop the audio threads before anything they use goes away
 	vm->CloseCart();      // writes cartdata
 	host->oneTimeCleanup();
+	card_write_retry(1);  // a save deferred by the card-write safety gets one more chance before leaving
+	if (card_write_pending()) lr_printf("error", "%d card write(s) still deferred at exit (asleep or low memory)", card_write_pending());
 	Logger_Exit();
 
 	// quit: HOME -> Yes, L+R+Start, or the pause menu's "exit to menu"; error: left from the runtime error screen

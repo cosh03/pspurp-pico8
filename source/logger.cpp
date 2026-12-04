@@ -16,6 +16,19 @@
 FILE * m_file = nullptr;
 bool m_enabled = false;
 
+#ifdef __PSP__
+// pico.log is a card write like any other (PSPURP card-write safety, lastrun.c): one card writer at a time, nothing
+// while the PSP sleeps or below the memory floor (the line is dropped; lastrun notes the low spell)
+extern "C" int lr_card_ok(void);
+extern "C" int lr_card_begin(const char *who, unsigned timeout_us);
+extern "C" void lr_card_end(void);
+#define LOG_CARD_BEGIN() if (!lr_card_ok() || !lr_card_begin("pico.log", 1000000)) return
+#define LOG_CARD_END() lr_card_end()
+#else
+#define LOG_CARD_BEGIN()
+#define LOG_CARD_END()
+#endif
+
 void Logger_Initialize(const char* pathPrefix)
 {
     #if LOGGER_ENABLED
@@ -37,6 +50,7 @@ void Logger_LogOutput(const char * func, size_t line, const char * format, ...)
     if (!m_enabled || !m_file)
         return;
 
+    LOG_CARD_BEGIN();
     va_list args;
     va_start(args, format);
 
@@ -45,6 +59,7 @@ void Logger_LogOutput(const char * func, size_t line, const char * format, ...)
     fprintf(m_file, "\n\n");
 
     fflush(m_file);
+    LOG_CARD_END();
 
     #if PRINT_TO_CONSOLE
 	vfprintf(stdout, format, args);
@@ -60,11 +75,13 @@ void Logger_Write(const char * format, ...)
         return;
         
     va_list args;
+    LOG_CARD_BEGIN();
     va_start(args, format);
 
     vfprintf(m_file, format, args);
 
     fflush(m_file);
+    LOG_CARD_END();
 
     #if PRINT_TO_CONSOLE
 	va_list args2;
@@ -83,9 +100,11 @@ void Logger_WriteUnformatted(const char * message)
     if (!m_enabled || !m_file)
         return;
         
+    LOG_CARD_BEGIN();
     fprintf(m_file, "%s", message);
 
     fflush(m_file);
+    LOG_CARD_END();
 
     #if PRINT_TO_CONSOLE
 	fprintf(stdout, "%s", message);
