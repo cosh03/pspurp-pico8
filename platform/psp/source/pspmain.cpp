@@ -36,6 +36,9 @@
 PSP_MODULE_INFO("FAKE08", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 PSP_HEAP_SIZE_KB(-2048);
+PSP_HEAP_THRESHOLD_SIZE_KB(3072);   // this PSPSDK ignores a negative heap size: the heap is the largest free block minus
+                                    // this threshold (default 512 KB). 3 MB stay outside it: thread stacks, audio and the
+                                    // PSPURP HOME menu's 272 KB overlay (without it HOME fell through to the XMB dialog)
 
 unsigned int psp_lua_ops = 0;
 static const char DEFAULT_CART[] = "__FAKE08-DEFAULT.p8";
@@ -254,6 +257,8 @@ int main(int argc, char* argv[]) {
 	if (direct) vm->LoadCart(cart, true);
 	else vm->LoadBiosCart();
 	if (direct && vm->CurrentCartFilename() != DEFAULT_CART) lr_milestone("game_loaded");
+	lr_printf("mem", "after_init free_kb=%u max_kb=%u (the HOME menu overlay needs a 272 KB block)",
+	          (unsigned)sceKernelTotalFreeMemSize() / 1024, (unsigned)sceKernelMaxFreeMemSize() / 1024);
 	vm->vm_run();
 	bool first_frame = false;
 	uint64_t lr_t0 = sceKernelGetSystemTimeWide();
