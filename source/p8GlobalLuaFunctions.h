@@ -97,10 +97,6 @@ function deli(c,i)
     end
 end
 
-function serial(chan, address, len)
-    --stubbed out
-    --return len
-end
 
 
 local error = error
@@ -125,9 +121,27 @@ sub = string.sub
 pack = table.pack
 unpack = table.unpack
 
-function stop()
-    __z8_stopped = true
-    --error()
+-- stop([msg]): like PICO-8 the cart halts with its screen as it is; PICO-8's "resume" command becomes
+-- O/X here (the screen is put back and the cart goes on after stop()). Inside a cart's own coroutine
+-- the main loop cannot wait, so the cart just halts (pause menu: reset / exit), as without resume.
+function stop(msg, x, y, col)
+    if coroutine.running() ~= __z8_loop then
+        __z8_stopped = true
+        error("stop", 0)
+    end
+    flip()
+    local scr, ds = {}, {}
+    for i = 0, 2047 do scr[i] = peek4(0x6000 + i * 4) end
+    for i = 0, 15 do ds[i] = peek4(0x5f00 + i * 4) end
+    if msg then
+        if x then print(msg, x, y, col) else print(msg) end
+    end
+    camera() clip() fillp()
+    rectfill(0, 121, 127, 127, 0)
+    print("stopped  \x8e/\x97: resume", 1, 122, 6)
+    repeat flip() until btnp(4) or btnp(5)
+    for i = 0, 2047 do poke4(0x6000 + i * 4, scr[i]) end
+    for i = 0, 15 do poke4(0x5f00 + i * 4, ds[i]) end
 end
 
 function assert(cond, msg)
@@ -386,14 +400,21 @@ end
 local function stub(s)
     return function(a) __stub(s.."("..(a and '"'..tostr(a)..'"' or "")..")") end
 end
-save = stub("save")
-info = stub("info")
+-- save([filename]): the cart's RAM 0x0000-0x42ff becomes its ROM (as PICO-8 saving after a run), kept in
+-- the cart's .cstore sidecar; another existing cart in the folder can be named
+function save(fn)
+    cstore(0, 0, 0x4300, fn)
+end
+function info()
+    local name, code = __cartinfo()
+    print(name)
+    print("code chars: "..code)
+end
 abort = stub("abort")
 folder = stub("folder")
 resume = stub("resume")
 reboot = stub("reboot")
-dir = stub("dir")
-ls = dir
+dir = ls
 
 function flip()
     _update_buttons()
@@ -537,6 +558,7 @@ function __z8_run_cart(cart_code)
     __z8_error = nil
     -- Glue code that manages the game loop after the cart's code runs.
     local glue_code = [[--
+        _set_fps(_update60 and 60 or 30)
         if (_init) _init()
         if _update or _update60 or _draw then
             while true do
@@ -661,7 +683,9 @@ function __z8_tick()
     end
 
     if __z8_stopped then
-        __z8_stopped = false -- FIXME: what now?
+        -- stop() inside a cart coroutine: halted, screen left as it is
+        __z8_loop = cocreate(function() while true do flip() end end)
+        __z8_stopped = false
     elseif not ret then
         -- keep the error on screen and in the log instead of jumping to the cart loader
         __z8_error = tostr(err)

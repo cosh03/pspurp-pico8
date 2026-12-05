@@ -33,6 +33,8 @@ class Vm {
     bool _cleanupDeps;
 
     int _targetFps;
+    int _cartFps = 30;
+    int32_t _luaMemBase = 0;
 
     int _picoFrameCount;
     //bool _hasUpdate;
@@ -128,6 +130,18 @@ class Vm {
     void vm_dset(uint8_t n, fix32 value);
 
     void vm_reload(int destaddr, int sourceaddr, int len, string filename);
+    // cstore: RAM -> cart ROM (this cart, or another cart file in its folder), kept in a sidecar (cartio.h)
+    void vm_cstore(int destaddr, int sourceaddr, int len, string filename);
+    // the running cart's folder (cart files, printh output, ls)
+    string cartFolder();
+    string cartFileName();
+    size_t cartCodeSize();
+    // stat(0): Lua memory in use by the cart (fix32 KiB bits), from the baseline taken when it started
+    int32_t luaMemBits();
+    void setCartFps(int fps) { _cartFps = fps; }
+    int getCartFps() { return _cartFps; }
+    void vm_goBack();
+    void saveScreenPng(bool label);
 
     void vm_memset(int destaddr, uint8_t val, int len);
     void vm_memcpy(int destaddr, int sourceaddr, int len);

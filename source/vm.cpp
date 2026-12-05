@@ -28,6 +28,8 @@ int psp_lua_skipdraw(lua_State* L);
 #include "stringToDataHelpers.h"
 #include "picoluaapi.h"
 #include "logger.h"
+#include "cartio.h"
+#include <sys/stat.h>
 #include "Input.h"
 #include "p8GlobalLuaFunctions.h"
 #include "hostVmShared.h"
@@ -135,6 +137,9 @@ bool _initializeLuaState(lua_State* luaState) {
 
     //memory
     lua_register(luaState, "cstore", cstore);
+    lua_register(luaState, "serial", serial);
+    lua_register(luaState, "ls", ls);
+    lua_register(luaState, "__cartinfo", cartinfo);
     lua_register(luaState, "memcpy", api_memcpy);
     lua_register(luaState, "memset", api_memset);
     lua_register(luaState, "peek", peek);
@@ -402,6 +407,11 @@ bool Vm::loadCart(Cart* cart) {
 
     //reset audio
     _audio->resetAudioState();
+
+    // cstore() data saved for this cart (cartio.h)
+    if (cart->FullCartPath != DefaultCartName && cart->FullCartPath != SettingsCartName) {
+        cartio_apply_sidecar(cart->FullCartPath, &cart->CartRom);
+    }
 
     //copy data from cart rom to ram
     vm_reload(0, 0, sizeof(cart->CartRom), cart);
@@ -792,6 +802,7 @@ void Vm::CloseCart() {
     //     _luaState = nullptr;
     // }
 
+    cartio_flush(true);   // cstore / printh output of the cart that is closing
     Logger_Write("writing cart data\n");
     if (_currentCartdataKey.length() > 0) {
         _host->saveCartData(_currentCartdataKey, getSerializedCartData());
@@ -799,6 +810,7 @@ void Vm::CloseCart() {
 
     Logger_Write("resetting state\n");
     _targetFps = 60;
+    _cartFps = 30;
     _picoFrameCount = 0;
 }
 
@@ -1159,6 +1171,7 @@ void Vm::vm_reload(int destaddr, int sourceaddr, int len, string filename){
         }
 
         multicart = true;
+        cartio_apply_sidecar(cart->FullCartPath, &cart->CartRom);
     }
 
     vm_reload(destaddr, sourceaddr, len, cart);
@@ -1337,6 +1350,10 @@ void Vm::vm_run() {
     lua_getglobal(_luaState, "__z8_run_cart");
     lua_pushstring(_luaState, _loadedCart->LuaString.c_str());
     int status = lua_pcall(_luaState, 1, 0, 0);
+    // stat(0) counts from here: the bios, menu and the cart's source string are not the cart's memory
+    lua_gc(_luaState, LUA_GCCOLLECT, 0);
+    _luaMemBase = 0;
+    _luaMemBase = luaMemBits();
     if (status != LUA_OK)
     {
         char const *message = lua_tostring(_luaState, -1);
@@ -1349,8 +1366,89 @@ void Vm::vm_run() {
 
 }
 
+void Vm::vm_cstore(int destaddr, int sourceaddr, int len, string filename){
+    if (len <= 0 || destaddr < 0 || sourceaddr < 0) return;
+    if (destaddr + len > (int)sizeof(CartRomData) || sourceaddr + len > (int)sizeof(PicoRam)) return;
+    if (filename.length() == 0 || !_loadedCart || cartio_safe_name(filename) == cartFileName()) {
+        if (!_loadedCart) return;
+        memcpy(&_loadedCart->CartRom.data[destaddr], &_memory->data[sourceaddr], len);
+        cartio_rom_changed(_loadedCart->FullCartPath, &_loadedCart->CartRom);
+        return;
+    }
+    // another cart in this cart's folder (multicart level data): its ROM + sidecar
+    Cart* cart = new Cart(cartio_safe_name(filename), cartFolder());
+    if (cart->LoadError.length() > 0) {
+        Logger_Write("cstore: %s not found (%s)\n", filename.c_str(), cart->LoadError.c_str());
+        delete cart;
+        return;
+    }
+    cartio_apply_sidecar(cart->FullCartPath, &cart->CartRom);
+    memcpy(&cart->CartRom.data[destaddr], &_memory->data[sourceaddr], len);
+    cartio_rom_changed(cart->FullCartPath, &cart->CartRom);
+    delete cart;
+}
+
+string Vm::cartFolder() {
+    if (_loadedCart) {
+        string d = getDirectory(_loadedCart->FullCartPath);
+        if (d.length() > 0) return d;
+    }
+    return _host->getCartDirectory();
+}
+
+string Vm::cartFileName() {
+    return _loadedCart ? cartio_safe_name(_loadedCart->FullCartPath) : string();
+}
+
+size_t Vm::cartCodeSize() {
+    return _loadedCart ? _loadedCart->LuaString.length() : 0;
+}
+
+int32_t Vm::luaMemBits() {
+    int kb = lua_gc(_luaState, LUA_GCCOUNT, 0);
+    int b = lua_gc(_luaState, LUA_GCCOUNTB, 0);
+    int32_t bits = (int32_t)(((int64_t)kb << 16) + ((int64_t)b << 6)) - _luaMemBase;
+    return bits < 0 ? 0 : bits;
+}
+
+void Vm::saveScreenPng(bool label) {
+    const int S = 2;   // 256x256 (PICO-8 saves 4x; 2x keeps the PSP's encode short)
+    std::vector<uint8_t> rgba(128 * S * 128 * S * 4);
+    uint8_t* fb = _graphics->GetP8FrameBuffer();
+    uint8_t* map = _graphics->GetScreenPaletteMap();
+    Color* pal = _host->GetPaletteColors();
+    for (int y = 0; y < 128 * S; y++) {
+        for (int x = 0; x < 128 * S; x++) {
+            int px = x / S, py = y / S;
+            uint8_t b = fb[py * 64 + px / 2];
+            uint8_t c = map[(px & 1) ? (b >> 4) : (b & 15)];
+            Color k = pal[c < 144 ? c : 0];
+            uint8_t* o = &rgba[(y * 128 * S + x) * 4];
+            o[0] = k.Red; o[1] = k.Green; o[2] = k.Blue; o[3] = 255;
+        }
+    }
+    string base = cartFileName();
+    size_t dot = base.find('.');
+    if (dot != string::npos) base = base.substr(0, dot);
+    if (base.length() == 0) base = "pico8";
+    string name;
+    if (label) name = base + "_label.png";
+    else {
+        static int n = 0;
+        struct stat st;
+        do { name = base + "_" + std::to_string(n++) + ".png"; }
+        while (n < 1000 && stat((cartFolder() + "/" + name).c_str(), &st) == 0);
+    }
+    cartio_write_png(cartFolder(), name, rgba.data(), 128 * S, 128 * S);
+    Logger_Write("extcmd: screenshot %s/%s\n", cartFolder().c_str(), name.c_str());
+}
+
+void Vm::vm_goBack() {
+    if (_cartBreadcrumb.length() > 0 && _prevCartKey.length() > 0) QueueCartChange(_prevCartKey);
+}
+
 void Vm::vm_extcmd(std::string cmd){
-    //screenshots, recording, and breadcrumb not supported
+    //recording not supported; screen / label / go_back / set_title handled in extcmd (picoluaapi.cpp)
     if (cmd == "reset"){
         QueueCartChange(CurrentCartFilename());
     }

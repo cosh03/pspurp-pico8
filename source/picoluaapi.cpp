@@ -15,6 +15,11 @@ using namespace std;
 #include "logger.h"
 #include "printHelper.h"
 #include "emojiconversion.h"
+#include "cartio.h"
+#ifdef __PSP__
+#include <pspkernel.h>
+extern uint32_t psp_step_start_us;   // pspmain.cpp: when the current host step (cart update + draw) began
+#endif
 
 #if defined(__PSP__) && !defined(PSP_NO_FASTNUM)
 // lua_tonumber returns a fix32. Assigning it to an int goes through fix32's implicit double
@@ -887,26 +892,29 @@ int stat(lua_State *L) {
     switch(n){
         //0 memory usage
         case 0:
-            //TODO: get from z8lua
-            lua_pushnumber(L, 1);
+            // KiB of Lua memory the cart uses (counted from the cart's start, see Vm::vm_run)
+            lua_pushnumber(L, fix32::frombits(_vmForLuaApi->luaMemBits()));
             return 1;
         break;
-        //cpu usage
+        //cpu usage: fraction of the cart's frame (1/30 or 1/60 s) used so far this frame
         case 1:
-            // stubbed to return 50%
-            lua_pushnumber(L, 0.5);
-            return 1;
-        break;
-        //cpu usage (without system calls)
+        //cpu usage (without system calls): the same here
         case 2:
-            // stubbed to return 50%
+#ifdef __PSP__
+        {
+            uint32_t us = sceKernelGetSystemTimeLow() - psp_step_start_us;
+            if (us > 10000000u) us = 10000000u;
+            lua_pushnumber(L, fix32::frombits((int32_t)((uint64_t)us * _vmForLuaApi->getCartFps() * 65536u / 1000000u)));
+        }
+#else
             lua_pushnumber(L, 0.5);
+#endif
             return 1;
         break;
         //clipboard contents
         case 4:
-            // no clipboard support currently
-            lua_pushstring(L, "");
+            // the clipboard: what the cart wrote with printh(s, "@clip")
+            lua_pushlstring(L, cartio_get_clip().data(), cartio_get_clip().size());
             return 1;
         break;
         //version
@@ -923,13 +931,12 @@ int stat(lua_State *L) {
         break;
         //frame rate
         case 7:
-            lua_pushnumber(L, _vmForLuaApi->getFps());
+            lua_pushnumber(L, _vmForLuaApi->getCartFps());
             return 1;
         break;
         //target framerate
         case 8:
-            //lua_pushnumber(L, _vmForLuaApi->getTargetFps());
-            lua_pushnumber(L, _vmForLuaApi->getFps());
+            lua_pushnumber(L, _vmForLuaApi->getCartFps());
             return 1;
         break;
         //16-19 audio sfx currently playing
@@ -1129,10 +1136,60 @@ int sfx(lua_State *L) {
 }
 
 //Memory
+// cstore(dest, src, len, [filename]): RAM -> cart ROM; persisted in <cart>.cstore (cartio.h), so reload()
+// and the next run of the cart see it, as with PICO-8 writing the cart file
 int cstore(lua_State *L) {
-    //this is supposed to copy data from ram to the file.
-    //for now, not implementing this
-    return noop("cstore");
+    int dest = 0, src = 0, len = 0x4300;
+    const char* fn = "";
+    int n = lua_gettop(L);
+    if (n > 0) dest = (int)lua_tointeger(L, 1);
+    if (n > 1) src = (int)lua_tointeger(L, 2);
+    if (n > 2) len = (int)lua_tointeger(L, 3);
+    if (n > 3 && lua_isstring(L, 4)) fn = lua_tostring(L, 4);
+    _vmForLuaApi->vm_cstore(dest, src, len, fn);
+    return 0;
+}
+
+// serial(channel, address, length): 0x805 = stdout (pico.log), 0x807 = serial.out in the cart's folder;
+// input channels (0x800 dropped file, 0x802 image, 0x804 stdin, 0x806) have no source on the PSP: 0 bytes
+int serial(lua_State *L) {
+    int chan = (int)lua_tointeger(L, 1);
+    int addr = (int)lua_tointeger(L, 2);
+    int len = (int)lua_tointeger(L, 3);
+    if (addr < 0 || len <= 0 || addr >= 0x10000) { lua_pushinteger(L, 0); return 1; }
+    if (addr + len > 0x10000) len = 0x10000 - addr;
+    const char* p = (const char*)&_vmForLuaApi->getPicoRam()->data[addr];
+    if (chan == 0x805) {
+        std::string s(p, len);
+        printf("%s", s.c_str());
+        Logger_Write("serial: %s\n", s.c_str());
+    } else if (chan == 0x807) {
+        cartio_append_raw(_vmForLuaApi->cartFolder(), "serial.out", p, len);
+    } else {
+        len = 0;
+    }
+    lua_pushinteger(L, len);
+    return 1;
+}
+
+// ls([folder]): the files of the cart's folder (or a folder inside it); folders end in "/"
+int ls(lua_State *L) {
+    std::string sub = lua_isstring(L, 1) ? lua_tostring(L, 1) : "";
+    std::vector<std::string> names;
+    if (!cartio_ls(_vmForLuaApi->cartFolder(), sub, names)) { lua_pushnil(L); return 1; }
+    lua_createtable(L, names.size(), 0);
+    for (size_t i = 0; i < names.size(); i++) {
+        lua_pushstring(L, names[i].c_str());
+        lua_rawseti(L, -2, i + 1);
+    }
+    return 1;
+}
+
+// for info(): the cart's file name and code size
+int cartinfo(lua_State *L) {
+    lua_pushstring(L, _vmForLuaApi->cartFileName().c_str());
+    lua_pushinteger(L, (int)_vmForLuaApi->cartCodeSize());
+    return 2;
 }
 
 int api_memcpy(lua_State *L) {
@@ -1334,7 +1391,16 @@ int dset(lua_State *L) {
 int printh(lua_State *L) {
     if (lua_isstring(L, 1)){
         const char * str = "";
-        str = lua_tolstring(L, 1, nullptr);
+        size_t slen = 0;
+        str = lua_tolstring(L, 1, &slen);
+        // printh(str, filename, overwrite): to a file in the cart's folder, or "@clip" (stat(4))
+        if (lua_gettop(L) > 1 && lua_isstring(L, 2)) {
+            std::string fn = lua_tostring(L, 2);
+            bool overwrite = lua_toboolean(L, 3);
+            if (fn == "@clip") cartio_set_clip(std::string(str, slen));
+            else cartio_printh_file(_vmForLuaApi->cartFolder(), fn, charset::pico8_to_utf8(str), overwrite);
+            return 0;
+        }
         std::string utf8str = charset::pico8_to_utf8(str);
         printf("%s\n", utf8str.c_str());
 #ifdef __PSP__
@@ -1403,7 +1469,18 @@ int extcmd(lua_State *L){
         str = lua_tolstring(L, 1, nullptr);
     }
 
-    _vmForLuaApi->vm_extcmd(str);
+    std::string cmd = str;
+    if (cmd == "screen" || cmd == "label") {
+        // screenshot (2x) into the cart's folder: <cart>_<n>.png, or <cart>_label.png
+        _vmForLuaApi->saveScreenPng(cmd == "label");
+    } else if (cmd == "go_back") {
+        _vmForLuaApi->vm_goBack();
+    } else if (cmd == "set_title") {
+        Logger_Write("extcmd set_title: %s\n", lua_isstring(L, 2) ? lua_tostring(L, 2) : "");
+    } else {
+        // reset, pause, shutdown; rec / video / audio_rec / folder / set_filename: nothing to do on the PSP
+        _vmForLuaApi->vm_extcmd(cmd);
+    }
 
     return 0;
 }
@@ -1441,7 +1518,9 @@ int reset(lua_State *L) {
 }
 
 int setFps(lua_State *L){
-    //_vmForLuaApi->setTargetFps(lua_tointeger(L, 1));
+    // the glue code reports the cart's frame rate (30, or 60 with _update60): stat(1), stat(7), stat(8)
+    int fps = (int)lua_tointeger(L, 1);
+    if (fps == 30 || fps == 60) _vmForLuaApi->setCartFps(fps);
 
     return 0;
 }

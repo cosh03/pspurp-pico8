@@ -75,6 +75,9 @@ int stat(lua_State *L);
 
 //memory api
 int cstore(lua_State *L);
+int serial(lua_State *L);
+int ls(lua_State *L);
+int cartinfo(lua_State *L);
 int api_memcpy(lua_State *L);
 int api_memset(lua_State *L);
 int peek(lua_State *L);

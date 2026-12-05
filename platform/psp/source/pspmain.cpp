@@ -32,6 +32,7 @@
 #include "psp_exec.h"
 #include "lastrun.h"
 #include "cardfile.h"
+#include "cartio.h"
 #include "pspurp_remote.h"
 
 PSP_MODULE_INFO("FAKE08", 0, 1, 0);
@@ -193,6 +194,8 @@ static std::string read_launch_file(const std::string& dir) {
 
 extern int g_dry_draw;
 extern int psp_dry_mode;
+uint32_t psp_step_start_us;
+
 int main(int argc, char* argv[]) {
 	// 333 MHz before anything else (the default is 222 MHz)
 	scePowerSetClockFrequency(333, 333, 166);
@@ -292,8 +295,10 @@ int main(int argc, char* argv[]) {
 		// No audio lock around the whole step (it took 35-60 ms on the PSP and starved the
 		// mixer): sfx()/music()/reset take the lock themselves (AudioLock in Audio.cpp)
 		card_write_retry(0);   // memory floor poll + deferred cartdata / settings writes (cardfile.c)
+		cartio_flush(false);   // coalesced cstore / printh / serial / screenshot writes, at most once a second
 		psp_tick_drew = -1;
 		uint32_t step0 = sceKernelGetSystemTimeLow();
+		psp_step_start_us = step0;   // stat(1)
 		vm->Step();
 		g_dry_draw = 0; // a dry _draw ends with the step (also when the cart errored inside it)
 		uint32_t step_us = sceKernelGetSystemTimeLow() - step0;
